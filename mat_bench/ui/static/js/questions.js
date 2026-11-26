@@ -5,11 +5,15 @@
 let allQuestions = [];
 let benchmarkTemplate = '';
 let questionTemplate = '';
-let defaultServerUrl = 'http://127.0.0.1:8765';
+let defaultServerUrl = new URL('/bench', window.location.origin).href.replace(/\/$/, '');
 
 fetch('/api/config')
   .then(r => r.json())
-  .then(cfg => { if (cfg.server_url) defaultServerUrl = cfg.server_url; })
+  .then(cfg => {
+    if (cfg.server_url) {
+      defaultServerUrl = new URL(cfg.server_url, window.location.origin).href.replace(/\/$/, '');
+    }
+  })
   .catch(() => {});
 
 function toast(msg, type = 'info') {
@@ -115,13 +119,15 @@ function openBenchmarkModal() {
   _renderModal(
     'BENCHMARK PROMPT',
     [
-      { key: 'server_url', label: 'Server URL', value: defaultServerUrl, placeholder: 'http://127.0.0.1:8765' },
+      { key: 'server_url', label: 'Server URL', value: defaultServerUrl, placeholder: 'http://127.0.0.1:8080/bench' },
+      { key: 'token',      label: 'Token',      value: '',               placeholder: 'your API token' },
     ],
-    ({ server_url }) => {
+    ({ server_url, token }) => {
       const url = server_url || defaultServerUrl;
+      const tok = token || '<TOKEN>';
       return benchmarkTemplate
-        .replace(/\$SERVER_URL/g, url)
-        .replace(/\{SERVER_URL\}/g, url);
+        .replace(/\{SERVER_URL\}/g, url)
+        .replace(/\{TOKEN\}/g, tok);
     }
   );
 }
@@ -135,7 +141,7 @@ function openQuestionModal(questionId) {
     `QUESTION PROMPT — ${questionId}`,
     [
       { key: 'question_id', label: 'Question ID', value: questionId, readonly: true },
-      { key: 'server_url', label: 'Server URL', value: defaultServerUrl, placeholder: 'http://127.0.0.1:8765' },
+      { key: 'server_url', label: 'Server URL', value: defaultServerUrl, placeholder: 'http://127.0.0.1:8080/bench' },
       { key: 'token',      label: 'Token',      value: '', placeholder: 'your API token' },
       { key: 'session',    label: 'Session ID', value: '', placeholder: 'auto (leave blank for new session)' },
     ],

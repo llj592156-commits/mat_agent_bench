@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import csv
 import fnmatch
+import io
+import json
 import re
 from pathlib import Path
 from typing import Any
@@ -121,20 +124,125 @@ def _parse_numeric_from_text(text: str) -> float | None:
         return None
 
 
+def _format_json_scalar(val: Any) -> str | None:
+    if val is None:
+        return None
+    if isinstance(val, bool):
+        return 'true' if val else 'false'
+    if isinstance(val, (int, float, str)):
+        return str(val).strip()
+    if isinstance(val, list):
+        items = [
+            _format_json_scalar(item)
+            for item in val
+            if isinstance(item, (bool, int, float, str))
+        ]
+        cleaned = [item for item in items if item]
+        return ' '.join(cleaned) if cleaned else None
+    return None
+
+
+def _collect_json_key_values(obj: Any, key_lower: str) -> list[str]:
+    found: list[str] = []
+    if '.' in key_lower and isinstance(obj, dict):
+        cur: Any = obj
+        matched = True
+        for seg in key_lower.split('.'):
+            if not isinstance(cur, dict):
+                matched = False
+                break
+            hit = None
+            for k, v in cur.items():
+                if str(k).strip().lower() == seg:
+                    hit = v
+                    break
+            if hit is None:
+                matched = False
+                break
+            cur = hit
+        if matched:
+            formatted = _format_json_scalar(cur)
+            if formatted is not None:
+                found.append(formatted)
+                return found
+
+    def _walk(node: Any) -> None:
+        if isinstance(node, dict):
+            for k, v in node.items():
+                if str(k).strip().lower() == key_lower:
+                    formatted = _format_json_scalar(v)
+                    if formatted is not None:
+                        found.append(formatted)
+                if isinstance(v, (dict, list)):
+                    _walk(v)
+        elif isinstance(node, list):
+            for item in node:
+                if isinstance(item, (dict, list)):
+                    _walk(item)
+
+    _walk(obj)
+    return found
+
+
+def _collect_csv_column_values(raw: str, key_lower: str) -> list[str]:
+    non_empty = [line for line in raw.splitlines() if line.strip()]
+    if len(non_empty) < 2 or ',' not in non_empty[0]:
+        return []
+    try:
+        rows = list(csv.reader(io.StringIO('\n'.join(non_empty))))
+    except csv.Error:
+        return []
+    if len(rows) < 2:
+        return []
+    header = [cell.strip().lower() for cell in rows[0]]
+    if key_lower not in header:
+        return []
+    col_idx = header.index(key_lower)
+    values: list[str] = []
+    for row in rows[1:]:
+        if len(row) > col_idx:
+            cell = row[col_idx].strip()
+            if cell:
+                values.append(cell)
+    return values
+
+
 def _collect_key_values(raw: str, key: str) -> list[str]:
     key_lower = key.strip().lower()
+
+    stripped = raw.lstrip()
+    if stripped.startswith(('{', '[')):
+        try:
+            parsed_json = json.loads(raw)
+        except Exception:
+            parsed_json = None
+        if parsed_json is not None:
+            json_values = _collect_json_key_values(parsed_json, key_lower)
+            if json_values:
+                return json_values
+
+    kv_pattern = re.compile(
+        r'''^["']?([A-Za-z0-9_.\-]+)["']?\s*(?:[:=]\s*|\s+)(.+)$'''
+    )
     values: list[str] = []
     for line in raw.splitlines():
         line_no_comment = re.split(r'[#!]', line, maxsplit=1)[0].strip()
         if not line_no_comment:
             continue
-        parts = line_no_comment.split()
-        if len(parts) < 2:
+        m = kv_pattern.match(line_no_comment)
+        if m is None:
             continue
-        if parts[0].strip().lower() != key_lower:
+        if m.group(1).strip().lower() != key_lower:
             continue
-        values.append(' '.join(parts[1:]).strip())
-    return values
+        val = m.group(2).strip().rstrip(',').strip()
+        if len(val) >= 2 and val[0] == val[-1] and val[0] in {'"', "'"}:
+            val = val[1:-1].strip()
+        if val:
+            values.append(val)
+    if values:
+        return values
+
+    return _collect_csv_column_values(raw, key_lower)
 
 
 def _check_one_numeric_rule(raw: str, rule: dict[str, Any]) -> tuple[bool, str]:
