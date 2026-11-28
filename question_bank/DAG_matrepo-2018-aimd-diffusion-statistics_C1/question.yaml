@@ -100,16 +100,12 @@ reference_answers:
   value: Every INCAR contains POTIM = 2.0, IBRION = 0, no cell relaxation (ISIF absent or 2), and a Nose-Hoover
     thermostat setting (SMASS > 0).
 - key: target_1
-  value: mobile-ion site distance LATP. abs(mean_neighbor_site_distance_angstrom - 3.2) <= 0.3 a = 3.2
-    Angstrom for LATP (Results, Lower bound of linear diffusion region; Fig. 4 text).
+  value: abs(mean_neighbor_site_distance_angstrom - 3.2) <= 0.3
 - key: target_2
-  value: mobile-ion site distances LGPS, LLZO, RbAg4I5. Means within 0.3 Angstrom of 2.8 (LGPS), 2.4 (LLZO)
-    and 3.4 (RbAg4I5) Angstrom respectively. a = 2.4, 3.2, 2.8, 3.4 Angstrom for LLZO, LATP, LGPS, RbAg4I5
-    (Fig. 4 discussion).
+  value: Means within 0.3 Angstrom of 2.8 (LGPS), 2.4 (LLZO) and 3.4 (RbAg4I5) Angstrom respectively.
 - key: target_3
-  value: 'cubic LLZO symmetry. Standardized LLZO cell is cubic within 0.02 relative lattice-vector length
-    spread and matches space group Ia-3d (227) to 0.1 Angstrom tolerance. Methods: cubic phase LLZO from
-    ICSD and Materials Project.'
+  value: Standardized LLZO cell is cubic within 0.02 relative lattice-vector length spread and matches
+    space group Ia-3d (227) to 0.1 Angstrom tolerance.
 - key: validation_1
   value: All four structures/<material>.cif load with a CIF parser and contain the expected species sets.
 - key: validation_2
@@ -162,23 +158,19 @@ scoring_checklist:
   verify: llm_binary_judge
   weight: 0.1166
 - id: target_1
-  criterion: '[Must] mobile-ion site distance LATP. abs(mean_neighbor_site_distance_angstrom - 3.2) <=
-    0.3 a = 3.2 Angstrom for LATP (Results, Lower bound of linear diffusion region; Fig. 4 text). Evaluate
-    the submitted code and results. A separate test for this criterion is optional.'
+  criterion: '[Must] abs(mean_neighbor_site_distance_angstrom - 3.2) <= 0.3 Evaluate the submitted code
+    and results. A separate test for this criterion is optional.'
   verify: llm_binary_judge
   weight: 0.1667
 - id: target_2
-  criterion: '[Must] mobile-ion site distances LGPS, LLZO, RbAg4I5. Means within 0.3 Angstrom of 2.8 (LGPS),
-    2.4 (LLZO) and 3.4 (RbAg4I5) Angstrom respectively. a = 2.4, 3.2, 2.8, 3.4 Angstrom for LLZO, LATP,
-    LGPS, RbAg4I5 (Fig. 4 discussion). Evaluate the submitted code and results. A separate test for this
-    criterion is optional.'
+  criterion: '[Must] Means within 0.3 Angstrom of 2.8 (LGPS), 2.4 (LLZO) and 3.4 (RbAg4I5) Angstrom respectively.
+    Evaluate the submitted code and results. A separate test for this criterion is optional.'
   verify: llm_binary_judge
   weight: 0.1667
 - id: target_3
-  criterion: '[Must] cubic LLZO symmetry. Standardized LLZO cell is cubic within 0.02 relative lattice-vector
-    length spread and matches space group Ia-3d (227) to 0.1 Angstrom tolerance. Methods: cubic phase
-    LLZO from ICSD and Materials Project. Evaluate the submitted code and results. A separate test for
-    this criterion is optional.'
+  criterion: '[Must] Standardized LLZO cell is cubic within 0.02 relative lattice-vector length spread
+    and matches space group Ia-3d (227) to 0.1 Angstrom tolerance. Evaluate the submitted code and results.
+    A separate test for this criterion is optional.'
   verify: llm_binary_judge
   weight: 0.1666
 - id: validation_1

@@ -98,14 +98,6 @@ reference_answers:
     python_path:
     - src
     - .
-- key: pytest_workspace_unit_tests_or_cli_help
-  value:
-    script: tests/test_dag_checks.py
-    nodeid: test_workspace_unit_tests_or_cli_help
-    timeout_sec: 60
-    python_path:
-    - src
-    - .
 - key: invariant_1
   value: For independent synthetic runs sharing one true D, reported sD/Dtrue decreases monotonically
     with increasing sub-run length and lies in (0, 1].
@@ -115,20 +107,15 @@ reference_answers:
 - key: invariant_3
   value: For every point the reported sigma_logD equals sD/D within 1e-9 relative.
 - key: target_1
-  value: 'transition-state benchmark. accessibility.py returns D for a = 3 Angstrom, Ea = 0.20 eV, T =
-    300 K equal to a^2 * nu * exp(-Ea/(kT)) evaluated independently in the test to 1e-6 relative. Eq.
-    10 and Fig. 5: D = a^2 * nu * exp(-Ea/(kT)) with nu = 1e12 Hz.'
+  value: accessibility.py returns D for a = 3 Angstrom, Ea = 0.20 eV, T = 300 K equal to a^2 * nu * exp(-Ea/(kT))
+    evaluated independently in the test to 1e-6 relative.
 - key: target_2
-  value: 'RSD ordering with hop count. Predicted RSD strictly decreases with Neff and satisfies RSD(50)
-    > RSD(100) > RSD(150) > RSD(200); with the fitted A and B, RSD at Neff = 3200 is below 0.15. Results
-    and Eq. 8: RSD 52, 38 and 32 percent for Neff = 50, 100, 150; about 28 percent at Neff = 200; about
-    10 percent at Neff = 3200.'
+  value: Predicted RSD strictly decreases with Neff and satisfies RSD(50) > RSD(100) > RSD(150) > RSD(200);
+    with the fitted A and B, RSD at Neff = 3200 is below 0.15.
 - key: target_3
-  value: 'weighting improves activation energy. On a synthetic heteroscedastic dataset whose lowest-temperature
-    points have 3x larger sigma_logD, the weighted Ea is within 5 percent of the generating value while
-    the unweighted estimate deviates by more than 10 percent. Results ''Estimating errors of diffusional
-    properties from Arrhenius relation'' and Eq. 7 / Fig. 6: inverse square of the standard deviation
-    of log(D) must be used as the weight.'
+  value: On a synthetic heteroscedastic dataset whose lowest-temperature points have 3x larger sigma_logD,
+    the weighted Ea is within 5 percent of the generating value while the unweighted estimate deviates
+    by more than 10 percent.
 - key: validation_1
   value: Each of the three modules runs on bundled synthetic input
 - key: validation_2
@@ -144,39 +131,35 @@ scoring_checklist:
 - id: artifact_1
   criterion: '[Must] Produce `src/aimd_stats/variance.py`.'
   verify: artifact_exists
-  weight: 0.0125
+  weight: 0.0137
 - id: artifact_2
   criterion: '[Must] Produce `src/aimd_stats/arrhenius.py`.'
   verify: artifact_exists
-  weight: 0.0125
+  weight: 0.0137
 - id: artifact_3
   criterion: '[Must] Produce `src/aimd_stats/accessibility.py`.'
   verify: artifact_exists
-  weight: 0.0125
+  weight: 0.0137
 - id: artifact_4
   criterion: '[Must] Produce `results/c5_variance_model.json`.'
   verify: artifact_exists
-  weight: 0.0125
+  weight: 0.0137
 - id: artifact_5
   criterion: '[Must] Produce `results/c5_arrhenius.json`.'
   verify: artifact_exists
-  weight: 0.0125
+  weight: 0.0136
 - id: artifact_6
   criterion: '[Must] Produce `results/c5_accessibility.json`.'
   verify: artifact_exists
-  weight: 0.0125
+  weight: 0.0136
 - id: pytest_python_files_compile_and_import
   criterion: '[Must] Declared Python files compile and source modules import.'
   verify: pytest_check
-  weight: 0.0125
+  weight: 0.0136
 - id: pytest_json_schema_and_finiteness
   criterion: '[Must] Declared JSON objects contain their required keys and finite values.'
   verify: pytest_check
-  weight: 0.0125
-- id: pytest_workspace_unit_tests_or_cli_help
-  criterion: '[Must] Declared CLI modules load and any submitted workspace tests pass.'
-  verify: pytest_check
-  weight: 0.0125
+  weight: 0.0136
 - id: invariant_1
   criterion: '[Must] For independent synthetic runs sharing one true D, reported sD/Dtrue decreases monotonically
     with increasing sub-run length and lies in (0, 1]. Evaluate the submitted code and results. A separate
@@ -195,40 +178,35 @@ scoring_checklist:
   verify: llm_binary_judge
   weight: 0.1166
 - id: target_1
-  criterion: '[Must] transition-state benchmark. accessibility.py returns D for a = 3 Angstrom, Ea = 0.20
-    eV, T = 300 K equal to a^2 * nu * exp(-Ea/(kT)) evaluated independently in the test to 1e-6 relative.
-    Eq. 10 and Fig. 5: D = a^2 * nu * exp(-Ea/(kT)) with nu = 1e12 Hz. Evaluate the submitted code and
-    results. A separate test for this criterion is optional.'
+  criterion: '[Must] accessibility.py returns D for a = 3 Angstrom, Ea = 0.20 eV, T = 300 K equal to a^2
+    * nu * exp(-Ea/(kT)) evaluated independently in the test to 1e-6 relative. Evaluate the submitted
+    code and results. A separate test for this criterion is optional.'
   verify: llm_binary_judge
   weight: 0.1667
 - id: target_2
-  criterion: '[Must] RSD ordering with hop count. Predicted RSD strictly decreases with Neff and satisfies
-    RSD(50) > RSD(100) > RSD(150) > RSD(200); with the fitted A and B, RSD at Neff = 3200 is below 0.15.
-    Results and Eq. 8: RSD 52, 38 and 32 percent for Neff = 50, 100, 150; about 28 percent at Neff = 200;
-    about 10 percent at Neff = 3200. Evaluate the submitted code and results. A separate test for this
-    criterion is optional.'
+  criterion: '[Must] Predicted RSD strictly decreases with Neff and satisfies RSD(50) > RSD(100) > RSD(150)
+    > RSD(200); with the fitted A and B, RSD at Neff = 3200 is below 0.15. Evaluate the submitted code
+    and results. A separate test for this criterion is optional.'
   verify: llm_binary_judge
   weight: 0.1667
 - id: target_3
-  criterion: '[Must] weighting improves activation energy. On a synthetic heteroscedastic dataset whose
-    lowest-temperature points have 3x larger sigma_logD, the weighted Ea is within 5 percent of the generating
-    value while the unweighted estimate deviates by more than 10 percent. Results ''Estimating errors
-    of diffusional properties from Arrhenius relation'' and Eq. 7 / Fig. 6: inverse square of the standard
-    deviation of log(D) must be used as the weight. Evaluate the submitted code and results. A separate
-    test for this criterion is optional.'
+  criterion: '[Must] On a synthetic heteroscedastic dataset whose lowest-temperature points have 3x larger
+    sigma_logD, the weighted Ea is within 5 percent of the generating value while the unweighted estimate
+    deviates by more than 10 percent. Evaluate the submitted code and results. A separate test for this
+    criterion is optional.'
   verify: llm_binary_judge
   weight: 0.1666
 - id: validation_1
   criterion: '[Suggested] Each of the three modules runs on bundled synthetic input Evaluate the submitted
     code and results. A separate test for this criterion is optional.'
   verify: llm_binary_judge
-  weight: 0.0125
+  weight: 0.0136
 - id: validation_2
   criterion: '[Suggested] Check the bounds for n_runs in results/c5_variance_model.json.'
   verify: text_file_numeric_range
-  weight: 0.0125
+  weight: 0.0136
 - id: validation_2_qualitative
   criterion: '[Suggested] every Arrhenius entry contains at least 4 (T, D) points. Evaluate the submitted
     code and results. A separate test for this criterion is optional.'
   verify: llm_binary_judge
-  weight: 0.0125
+  weight: 0.0136

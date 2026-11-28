@@ -126,11 +126,9 @@ reference_answers:
       max: 0.1
       min: 0.0
 - key: target_2
-  value: 'ballistic exclusion benefit. On a synthetic trajectory combining confined vibration (amplitude
-    below 0.3*a) with diffusive hops, the auto-selected window returns D within 15 percent of the true
-    long-time D, while a full-curve fit overestimates D by at least 50 percent. Figs. 1-2 and Discussion:
-    including ballistic motion leads to over-estimation of D that is pronounced for curves with small
-    maximum MSD.'
+  value: On a synthetic trajectory combining confined vibration (amplitude below 0.3*a) with diffusive
+    hops, the auto-selected window returns D within 15 percent of the true long-time D, while a full-curve
+    fit overestimates D by at least 50 percent.
 - key: target_3
   workspace_resolve: recursive
   value:
@@ -207,12 +205,10 @@ scoring_checklist:
   verify: text_file_numeric_range
   weight: 0.1667
 - id: target_2
-  criterion: '[Must] ballistic exclusion benefit. On a synthetic trajectory combining confined vibration
-    (amplitude below 0.3*a) with diffusive hops, the auto-selected window returns D within 15 percent
-    of the true long-time D, while a full-curve fit overestimates D by at least 50 percent. Figs. 1-2
-    and Discussion: including ballistic motion leads to over-estimation of D that is pronounced for curves
-    with small maximum MSD. Evaluate the submitted code and results. A separate test for this criterion
-    is optional.'
+  criterion: '[Must] On a synthetic trajectory combining confined vibration (amplitude below 0.3*a) with
+    diffusive hops, the auto-selected window returns D within 15 percent of the true long-time D, while
+    a full-curve fit overestimates D by at least 50 percent. Evaluate the submitted code and results.
+    A separate test for this criterion is optional.'
   verify: llm_binary_judge
   weight: 0.1667
 - id: target_3

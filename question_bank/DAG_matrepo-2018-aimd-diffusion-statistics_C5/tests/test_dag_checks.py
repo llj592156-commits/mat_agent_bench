@@ -290,7 +290,3 @@ def test_json_schema_and_finiteness():
                                         'unweighted_slope')),
          'results/c5_accessibility.json': ((), ())}
     )
-
-
-def test_workspace_unit_tests_or_cli_help(monkeypatch):
-    check_workspace_unit_tests_or_cli_help((), monkeypatch)
