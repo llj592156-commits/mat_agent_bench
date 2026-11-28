@@ -5,7 +5,9 @@
 let currentUser = null;
 
 function toast(msg, type = 'info') {
-  const c = document.getElementById('toasts');
+  const c = document.querySelector('#confirm-delete-dialog[open] [data-dialog-toasts]')
+    || document.querySelector('#session-results[open] [data-dialog-toasts]')
+    || document.getElementById('toasts');
   const t = document.createElement('div');
   t.className = `toast toast-${type}`;
   t.textContent = msg;
@@ -14,7 +16,7 @@ function toast(msg, type = 'info') {
 }
 
 function esc(s) {
-  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 }
 
 async function init() {
@@ -33,14 +35,14 @@ async function loadTokens() {
     renderTokens(await res.json());
   } catch (err) {
     document.getElementById('token-body').innerHTML =
-      `<tr><td colspan="5" style="text-align:center;color:var(--red);padding:2rem">${esc(err.message)}</td></tr>`;
+      `<tr><td colspan="6" style="text-align:center;color:var(--red);padding:2rem">${esc(err.message)}</td></tr>`;
   }
 }
 
 function renderTokens(tokens) {
   if (!tokens.length) {
     document.getElementById('token-body').innerHTML =
-      `<tr><td colspan="5" style="text-align:center;color:var(--text-dim);padding:3rem">
+      `<tr><td colspan="6" style="text-align:center;color:var(--text-dim);padding:3rem">
         No tokens yet. Enter an agent name above and click <strong>Generate</strong>.
       </td></tr>`;
     return;
@@ -60,13 +62,14 @@ function renderTokens(tokens) {
               style="font-family:var(--font-data);font-size:.78rem;color:var(--text-dim);word-break:break-all">
               ${esc(t.token)}
             </code>
-            <button class="btn btn-sm" style="flex-shrink:0"
-              onclick="copyTok('${esc(t.token)}', this)">Copy</button>
+            <button type="button" class="btn btn-sm" style="flex-shrink:0"
+              data-copy="${esc(t.token)}">Copy</button>
           </div>
         </td>
         <td style="font-size:.82rem;color:var(--text-dim)">${date}</td>
         <td style="text-align:center;font-family:var(--font-data);font-size:.85rem">${t.evaluation_count}</td>
         <td style="font-size:.8rem">${models}</td>
+        <td><div class="row-actions">${deleteButton('agent', t.token)}</div></td>
       </tr>
     `;
   }).join('');
@@ -111,8 +114,8 @@ async function requestToken() {
   }
 }
 
-function copyTok(token, btn) {
-  navigator.clipboard.writeText(token).then(() => {
+function copyValue(value, btn) {
+  navigator.clipboard.writeText(value).then(() => {
     const orig = btn.textContent;
     btn.textContent = 'Copied!';
     setTimeout(() => { btn.textContent = orig; }, 2000);
@@ -129,7 +132,7 @@ async function loadSessions() {
     renderSessions(await res.json());
   } catch (err) {
     document.getElementById('session-body').innerHTML =
-      `<tr><td colspan="7" style="text-align:center;color:var(--red);padding:2rem">${esc(err.message)}</td></tr>`;
+      `<tr><td colspan="8" style="text-align:center;color:var(--red);padding:2rem">${esc(err.message)}</td></tr>`;
   }
 }
 
@@ -157,7 +160,7 @@ function renderSessions(sessions) {
           <div style="display:flex;align-items:center;gap:.4rem">
             <code style="font-family:var(--font-data);font-size:.78rem;color:var(--text-dim)" title="${sidEsc}">${esc(shortId)}</code>
             <button class="btn btn-sm" style="flex-shrink:0;padding:.15rem .45rem;font-size:.7rem"
-              onclick="copySid('${sidEsc}', this)">Copy</button>
+              data-copy="${sidEsc}">Copy</button>
           </div>
         </td>
         <td style="font-weight:600;color:var(--cyan)">${agentEsc}</td>
@@ -166,23 +169,15 @@ function renderSessions(sessions) {
         <td style="font-family:var(--font-data);font-size:.85rem;color:var(--cyan)">${score}</td>
         <td style="font-size:.8rem">${models}</td>
         <td style="font-size:.82rem;color:var(--text-dim)">${date}</td>
-        <td style="text-align:center">
+        <td><div class="row-actions">
           <button type="button" class="btn btn-sm" data-results-session="${encodeURIComponent(s.session_id)}"
-            ${s.eval_count ? '' : 'disabled'}>Manage results</button>
-          <button class="btn btn-sm" style="padding:.15rem .45rem;font-size:.7rem"
-            onclick="downloadSessionCSV('${sidEsc}', '${agentEsc}')">&#8659; CSV</button>
-        </td>
+            ${s.eval_count ? '' : 'disabled'}>Results</button>
+          <button type="button" class="btn btn-sm" data-csv-session="${sidEsc}">CSV</button>
+          ${deleteButton('session', s.session_id)}
+        </div></td>
       </tr>
     `;
   }).join('');
-}
-
-function copySid(sid, btn) {
-  navigator.clipboard.writeText(sid).then(() => {
-    const orig = btn.textContent;
-    btn.textContent = 'Copied!';
-    setTimeout(() => { btn.textContent = orig; }, 2000);
-  });
 }
 
 const resultsDialog = document.getElementById('session-results');
@@ -192,6 +187,11 @@ const resultsStatus = document.getElementById('session-results-status');
 let resultsRequest = 0;
 
 document.getElementById('session-body').addEventListener('click', event => {
+  const csv = event.target.closest('button[data-csv-session]');
+  if (csv) {
+    downloadSessionCSV(csv.dataset.csvSession, csv.closest('tr').cells[1].textContent);
+    return;
+  }
   const button = event.target.closest('button[data-results-session]');
   if (!button) return;
   const session = button.dataset.resultsSession;
@@ -217,8 +217,7 @@ async function loadSessionResults(session) {
         <td>${esc(result.model_name)}</td>
         <td>${(result.score * 100).toFixed(1)}%</td>
         <td>${esc(new Date(result.created_at).toLocaleString())}</td>
-        <td><button type="button" class="btn btn-sm btn-danger"
-          data-result-id="${encodeURIComponent(result.id)}">Delete</button></td>
+        <td><div class="row-actions">${deleteButton('result', result.id)}</div></td>
       </tr>`).join('');
     resultsTable.hidden = results.length === 0;
     resultsStatus.textContent = results.length ? '' : 'No evaluation results remain in this session.';
@@ -227,32 +226,86 @@ async function loadSessionResults(session) {
   }
 }
 
-resultsBody.addEventListener('click', async event => {
-  const button = event.target.closest('button[data-result-id]');
+const deleteDialog = document.getElementById('confirm-delete-dialog');
+const deleteForm = document.getElementById('confirm-delete-form');
+const cancelDelete = document.getElementById('cancel-delete');
+const confirmDelete = document.getElementById('confirm-delete');
+let activeDelete = null;
+
+const deleteDetails = {
+  agent: ['Agent', 'This revokes the agent token and permanently removes its sessions and evaluation results.'],
+  session: ['Session', 'This permanently removes the session, its runs, and its evaluation results.'],
+  result: ['Result', 'This permanently removes the evaluation result and updates session and leaderboard scores.'],
+};
+
+function deleteButton(kind, key) {
+  return `<button type="button" class="btn btn-sm btn-danger-ghost" data-delete-kind="${kind}"
+    data-delete-key="${esc(key)}" aria-label="Delete ${kind}">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"
+      stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/>
+    </svg>Delete</button>`;
+}
+
+document.addEventListener('click', event => {
+  const copy = event.target.closest('button[data-copy]');
+  if (copy) {
+    copyValue(copy.dataset.copy, copy);
+    return;
+  }
+  const button = event.target.closest('button[data-delete-kind]');
   if (!button) return;
-  const question = button.closest('tr').cells[0].textContent;
-  if (!window.confirm(`Permanently delete this evaluation result for "${question}"? This changes the session and leaderboard scores.`)) return;
+
+  const { deleteKind: kind, deleteKey: key } = button.dataset;
+  const [label, impact] = deleteDetails[kind];
+  const id = encodeURIComponent(key);
   const session = resultsDialog.dataset.session;
-  button.disabled = true;
+  const url = {
+    agent: `/api/tokens/${id}`,
+    session: `/api/sessions/${id}`,
+    result: `/api/sessions/${session}/results/${id}`,
+  }[kind];
+  activeDelete = { kind, label, url, session };
+  deleteDialog.querySelector('[data-dialog-toasts]').replaceChildren();
+  document.getElementById('confirm-delete-title').textContent = `Delete ${label.toLowerCase()}?`;
+  document.getElementById('confirm-delete-item').textContent =
+    kind === 'agent' ? button.closest('tr').cells[0].textContent : key;
+  document.getElementById('confirm-delete-impact').textContent = impact;
+  deleteDialog.showModal();
+});
+
+cancelDelete.addEventListener('click', () => deleteDialog.close());
+deleteDialog.addEventListener('cancel', event => {
+  if (confirmDelete.disabled) event.preventDefault();
+});
+
+deleteForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (!activeDelete || confirmDelete.disabled) return;
+  const { kind, label, url, session } = activeDelete;
+  cancelDelete.disabled = confirmDelete.disabled = true;
+  confirmDelete.textContent = 'Deleting…';
   try {
-    const response = await fetch(`/api/sessions/${session}/results/${button.dataset.resultId}`, { method: 'DELETE' });
+    const response = await fetch(url, { method: 'DELETE' });
     if (response.status === 401) { window.location.replace('/static/login.html'); return; }
+    if (!response.ok && response.status !== 404) {
+      throw new Error(`Unable to delete this ${label.toLowerCase()}.`);
+    }
+    deleteDialog.close();
     if (response.status === 404) {
-      toast('This result has changed or was already deleted.', 'info');
-    } else if (!response.ok) {
-      throw new Error('Unable to delete the evaluation result.');
+      toast(`${label} is no longer available.`, 'error');
     } else {
-      toast('Evaluation result deleted.', 'success');
+      toast(`${label} deleted.`, 'success');
     }
-    if (resultsDialog.open && resultsDialog.dataset.session === session) loadSessionResults(session);
-    await loadSessions();
+
+    const refresh = [loadTokens(), loadSessions()];
+    if (kind === 'result' && resultsDialog.open) refresh.push(loadSessionResults(session));
+    await Promise.all(refresh);
   } catch (err) {
-    if (resultsDialog.open && resultsDialog.dataset.session === session) {
-      resultsStatus.textContent = err.message;
-    } else {
-      toast(err.message, 'error');
-    }
-    button.disabled = false;
+    toast(err.message, 'error');
+  } finally {
+    cancelDelete.disabled = confirmDelete.disabled = false;
+    confirmDelete.textContent = 'Confirm delete';
   }
 });
 

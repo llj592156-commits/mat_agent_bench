@@ -118,12 +118,6 @@ _grading_executor: ThreadPoolExecutor | None = None
 _parallel_checklist_workers: int = 1
 _allow_token_registration: bool = False
 
-_tokens: dict[str, TokenRecord] = {}
-_tokens_lock = threading.Lock()
-
-_sessions: dict[str, SessionRecord] = {}
-_sessions_lock = threading.Lock()
-
 _runs: dict[str, tuple[str, RunRecord]] = {}
 _runs_lock = threading.Lock()
 
@@ -190,18 +184,10 @@ def init_server(
     _store_dir = store_dir or Path.home() / ".matbench"
     _token_store = TokenStore(_store_dir / "tokens.db")
     _session_store = SessionStore(_store_dir / "sessions.db")
+    _session_store.use_token_db(_store_dir / "tokens.db")
     interrupted_jobs = _session_store.recover_interrupted_jobs()
     if interrupted_jobs:
         _logger.warning("marked %d interrupted grading job(s) as failed", interrupted_jobs)
-
-    with _tokens_lock:
-        for t, data in _token_store.load_tokens().items():
-            _tokens[t] = TokenRecord(**data)
-
-    with _sessions_lock:
-        raw_sessions = _session_store.load_sessions()
-        for sid, data in raw_sessions.items():
-            _sessions[sid] = SessionRecord(**data)
 
     for key in _session_store.submission_result_keys():
         _submission_counts[key] = 1
@@ -222,11 +208,39 @@ def create_token_direct() -> dict:
     """Create a new API token in-process (for combined serve-all mode)."""
     token_str = secrets.token_hex(32)
     record = TokenRecord(token=token_str, created_at=datetime.now(timezone.utc))
-    with _tokens_lock:
-        _tokens[token_str] = record
     if _token_store:
         _token_store.save_token(token_str, record.created_at)
     return {"token": token_str, "created_at": record.created_at.isoformat()}
+
+
+def clear_deleted_state(
+    token: str, session_ids: set[str], run_ids: set[str], *, revoke_token: bool,
+) -> None:
+    """Drop cached state after the UI commits a deletion in this process."""
+    with _runs_lock:
+        for run_id, (owner, run) in list(_runs.items()):
+            if owner == token and (revoke_token or run.session_id in session_ids):
+                run_ids.add(run_id)
+                del _runs[run_id]
+    with _task_starts_lock:
+        for key in list(_task_starts):
+            if key[0] in session_ids:
+                del _task_starts[key]
+    with _run_task_starts_lock:
+        for key in list(_run_task_starts):
+            if key[0] in run_ids:
+                del _run_task_starts[key]
+
+    prefixes = tuple(
+        [f"run:{run_id}:" for run_id in run_ids]
+        + ([f"{token}:"] if revoke_token else [f"{token}:{sid}:" for sid in session_ids])
+    )
+    with _grading_pending_lock:
+        _grading_pending.difference_update(key for key in list(_grading_pending) if key.startswith(prefixes))
+    with _submission_counts_lock:
+        for key in list(_submission_counts):
+            if key.startswith(prefixes):
+                del _submission_counts[key]
 
 
 def _require_registry() -> Registry:
@@ -314,9 +328,8 @@ try:
         """Validate X-API-Token header and return the token string."""
         if x_api_token is None:
             raise HTTPException(401, detail="X-API-Token header is required")
-        with _tokens_lock:
-            if x_api_token not in _tokens:
-                raise HTTPException(401, detail="Invalid or unknown API token")
+        if _token_store is None or not _token_store.has_token(x_api_token):
+            raise HTTPException(401, detail="Invalid or unknown API token")
         return x_api_token
 
     # ------------------------------------------------------------------
@@ -361,15 +374,16 @@ try:
         ts = datetime.now().strftime("%Y%m%d_%H%M%S")
         suffix = ''.join(random.choices(string.ascii_lowercase + string.digits, k=6))
         session_id = f"S{ts}_{suffix}"
-        with _sessions_lock:
-            record = SessionRecord(
-                session_id=session_id,
-                token=token,
-                model_name=model_name,
-                created_at=datetime.now(timezone.utc),
-            )
-            _sessions[session_id] = record
-        _session_store.save_session(session_id, token, model_name, record.created_at)
+        record = SessionRecord(
+            session_id=session_id,
+            token=token,
+            model_name=model_name,
+            created_at=datetime.now(timezone.utc),
+        )
+        if not _session_store.save_session(
+            session_id, token, model_name, record.created_at, require_token=True,
+        ):
+            raise HTTPException(401, detail="Invalid or unknown API token")
         return {"session_id": session_id, "model_name": model_name, "created_at": record.created_at.isoformat()}
 
     @app.get("/sessions")
@@ -378,8 +392,7 @@ try:
         limit: int = Query(default=10, ge=1, le=500, description="Max sessions to return (default: 10)"),
     ) -> list[dict]:
         """List sessions for the authenticated token, most recent first."""
-        with _sessions_lock:
-            owned = [r for r in _sessions.values() if r.token == token]
+        owned = [SessionRecord(**r) for r in _session_store.load_sessions(token).values()]
         owned.sort(key=lambda r: r.created_at, reverse=True)
         return [
             {
@@ -408,6 +421,9 @@ try:
         if entry is None:
             raise HTTPException(404, detail=f"Run '{run_id}' not found")
         owner_token, run = entry
+        if _session_store.get_session(run.session_id) is None:
+            clear_deleted_state(owner_token, {run.session_id}, {run_id}, revoke_token=False)
+            raise HTTPException(404, detail=f"Run '{run_id}' not found")
         if owner_token != token:
             raise HTTPException(403, detail="Run does not belong to this token")
         return run
@@ -419,10 +435,10 @@ try:
         token: str = Depends(_require_token),
     ) -> dict:
         """Create an immutable, session-owned activation snapshot."""
-        with _sessions_lock:
-            session = _sessions.get(session_id)
-        if session is None:
+        raw_session = _session_store.get_session(session_id)
+        if raw_session is None:
             raise HTTPException(404, detail=f"Session '{session_id}' not found")
+        session = SessionRecord(**raw_session)
         if session.token != token:
             raise HTTPException(403, detail="Session does not belong to this token")
         if body.limit is not None and body.limit < 0:
@@ -464,15 +480,16 @@ try:
             question_ids=question_ids,
             created_at=created_at,
         )
-        with _runs_lock:
-            _runs[run.run_id] = (token, run)
-        _session_store.save_run(
+        if not _session_store.save_run(
             run.run_id,
             token,
             session_id,
             json.dumps(run.model_dump(mode="json"), default=str),
             created_at,
-        )
+        ):
+            raise HTTPException(404, detail=f"Session '{session_id}' not found")
+        with _runs_lock:
+            _runs[run.run_id] = (token, run)
         return run.model_dump(mode="json")
 
     @app.get("/runs/{run_id}")
@@ -531,6 +548,8 @@ try:
         if started_at is None:
             candidate = datetime.now(timezone.utc)
             started_at = _session_store.record_run_task_start(run_id, question_id, candidate)
+            if started_at is None:
+                raise HTTPException(404, detail=f"Run '{run_id}' not found")
             with _run_task_starts_lock:
                 _run_task_starts[task_key] = started_at
 
@@ -612,14 +631,11 @@ try:
         except KeyError:
             raise HTTPException(404, detail=f"Question '{question_id}' not found")
 
-        with _sessions_lock:
-            if session_id not in _sessions:
-                raise HTTPException(404, detail=f"Session '{session_id}' not found")
-
         t_start = datetime.now(timezone.utc)
+        if not _session_store.record_task_start(session_id, question_id, t_start):
+            raise HTTPException(404, detail=f"Session '{session_id}' not found")
         with _task_starts_lock:
             _task_starts[(session_id, question_id)] = t_start
-        _session_store.record_task_start(session_id, question_id, t_start)
 
         return {
             "id": q.id,
@@ -705,10 +721,10 @@ try:
             raise HTTPException(400, detail="session_id or run_id is required")
 
         # Validate session ownership
-        with _sessions_lock:
-            session = _sessions.get(session_id)
-        if session is None:
+        raw_session = _session_store.get_session(session_id)
+        if raw_session is None:
             raise HTTPException(404, detail=f"Session '{session_id}' not found")
+        session = SessionRecord(**raw_session)
         if session.token != token:
             raise HTTPException(403, detail="Session does not belong to this token")
 
@@ -742,6 +758,8 @@ try:
                 t_start = _session_store.record_run_task_start(
                     run_id, question_id, t_submit
                 )
+                if t_start is None:
+                    raise HTTPException(404, detail=f"Run '{run_id}' not found")
                 with _run_task_starts_lock:
                     _run_task_starts[task_key] = t_start
         else:
@@ -780,6 +798,8 @@ try:
                     raise HTTPException(413, detail=f"artifact exceeds {_MAX_ARTIFACT_BYTES} byte limit")
                 submitted[value.filename] = content  # type: ignore[union-attr]
 
+        if _session_store.get_session(session_id) is None:
+            raise HTTPException(404, detail=f"Session '{session_id}' not found")
         attempt: dict | None = None
         if run is not None:
             attempt, created = _session_store.create_attempt(
@@ -791,6 +811,8 @@ try:
                 idempotency_key=idempotency_key.strip(),
                 created_at=t_submit,
             )
+            if attempt is None:
+                raise HTTPException(404, detail=f"Run '{run_id}' not found")
             if not created:
                 existing_job = _session_store.get_grading_job_for_attempt(attempt["attempt_id"])
                 return {
@@ -873,7 +895,7 @@ try:
         job_id: str | None = None
         if attempt is not None:
             job_id = f"J{uuid.uuid4().hex}"
-            _session_store.create_grading_job(
+            job = _session_store.create_grading_job(
                 job_id=job_id,
                 attempt_id=attempt["attempt_id"],
                 token=token,
@@ -882,6 +904,8 @@ try:
                 question_id=question_id,
                 created_at=t_submit,
             )
+            if job is None:
+                raise HTTPException(404, detail=f"Session '{session_id}' not found")
 
         def _on_grade_done(fut: Any) -> None:
             try:
@@ -891,8 +915,10 @@ try:
                 return
             record_json = json.dumps(record.model_dump(mode="json"), ensure_ascii=False, default=str)
             with _grading_pending_lock:
-                _session_store.save_result(composite_key, token, session_id, record_json)
                 _grading_pending.discard(composite_key)
+                _session_store.save_result(
+                    composite_key, token, session_id, record_json, require_session=True,
+                )
             if attempt is not None:
                 final_status = "failed" if record.run_status == "grading_error" else "completed"
                 _session_store.update_attempt_status(attempt["attempt_id"], final_status)
@@ -987,6 +1013,9 @@ try:
         if run_id is not None:
             key = f"run:{run_id}:{question_id}"
         elif session_id is not None:
+            session = _session_store.get_session(session_id)
+            if session is None or session["token"] != token:
+                raise HTTPException(404, detail=f"Session '{session_id}' not found")
             key = f"{token}:{session_id}:{question_id}"
         with _grading_pending_lock:
             rows = _session_store.result_rows(token, None if run_id is not None else session_id, key=key)

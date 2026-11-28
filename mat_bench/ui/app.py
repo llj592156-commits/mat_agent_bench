@@ -11,6 +11,7 @@ import urllib.error
 import urllib.request
 import uuid
 from collections import defaultdict
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -358,6 +359,38 @@ def create_app(
         (dest_dir / "question.yaml").write_bytes(content)
         return {"id": item.id, "capability": item.capability, "domain": item.domain}
 
+    def _delete_owned_scope(
+        username: str, *, token: str | None = None, session_id: str | None = None,
+    ) -> None:
+        with closing(sqlite3.connect(sessions_db)) as conn, conn:
+            conn.execute("ATTACH DATABASE ? AS ui", (str(store / "ui.db"),))
+            if token is not None:
+                conn.execute("ATTACH DATABASE ? AS auth", (str(store / "tokens.db"),))
+            conn.execute("BEGIN IMMEDIATE")
+            if session_id is not None:
+                row = conn.execute(
+                    "SELECT s.token FROM sessions AS s JOIN ui.user_tokens AS u ON s.token = u.token"
+                    " WHERE s.session_id = ? AND u.username = ?", (session_id, username),
+                ).fetchone()
+                if row is None:
+                    raise HTTPException(404, "Session not found")
+                token = row[0]
+            else:
+                deleted = conn.execute(
+                    "DELETE FROM ui.user_tokens WHERE token = ? AND username = ?", (token, username),
+                )
+                if not deleted.rowcount:
+                    raise HTTPException(404, "Agent token not found")
+                if "token" in _table_columns(conn, "tokens", schema="auth"):
+                    conn.execute("DELETE FROM auth.tokens WHERE token = ?", (token,))
+
+            session_ids, run_ids = _delete_scope_rows(conn, token, session_id)
+
+        if _combined:
+            from ..server.app import clear_deleted_state
+
+            clear_deleted_state(token, session_ids, run_ids, revoke_token=session_id is None)
+
     # ------------------------------------------------------------------
     # Token endpoints (auth required)
     # ------------------------------------------------------------------
@@ -403,9 +436,19 @@ def create_app(
         ui_db.save_token(data["token"], username, body.agent_name.strip())
         return data
 
+    @app.delete("/api/tokens/{token}", status_code=204)
+    async def delete_token(token: str, username: str = Depends(_require_user)):
+        _delete_owned_scope(username, token=token)
+        return Response(status_code=204)
+
     # ------------------------------------------------------------------
     # Sessions endpoint (auth required)
     # ------------------------------------------------------------------
+
+    @app.delete("/api/sessions/{session_id}", status_code=204)
+    async def delete_session(session_id: str, username: str = Depends(_require_user)):
+        _delete_owned_scope(username, session_id=session_id)
+        return Response(status_code=204)
 
     @app.get("/api/sessions")
     async def list_sessions(username: str = Depends(_require_user)):
@@ -635,6 +678,66 @@ def create_app(
         return {"session_id": session_id, "agent": session_agent, "questions": questions}
 
     return app
+
+
+def _table_columns(conn: sqlite3.Connection, table: str, *, schema: str = "main") -> set[str]:
+    # Table and schema names are internal constants.
+    return {row[1] for row in conn.execute(f"PRAGMA {schema}.table_info({table})")}
+
+
+def _delete_scope_rows(
+    conn: sqlite3.Connection, token: str, session_id: str | None,
+) -> tuple[set[str], set[str]]:
+    """Remove dependents before parents, including legacy result-limit keys."""
+    session_filter = "token = ?"
+    params = [token]
+    if session_id is not None:
+        session_filter += " AND session_id = ?"
+        params.append(session_id)
+    sessions = f"SELECT session_id FROM sessions WHERE {session_filter}"
+    session_ids = {row[0] for row in conn.execute(sessions, params)}
+
+    def scope(columns: set[str]) -> tuple[str, list[str]]:
+        if session_id is None and "token" in columns:
+            if "session_id" in columns:
+                return f"(token = ? OR session_id IN ({sessions}))", [token, *params]
+            return "token = ?", [token]
+        if "session_id" in columns:
+            return f"session_id IN ({sessions})", params
+        return "", []
+
+    run_columns = _table_columns(conn, "runs")
+    run_filter, run_params = scope(run_columns)
+    runs = f"SELECT run_id FROM runs WHERE {run_filter}" if run_filter and "run_id" in run_columns else None
+    run_ids = {row[0] for row in conn.execute(runs, run_params)} if runs else set()
+
+    for table in ("grading_jobs", "attempts", "run_task_starts", "task_starts", "results", "runs"):
+        columns = _table_columns(conn, table)
+        predicate, values = scope(columns)
+        if runs and "run_id" in columns and table != "runs":
+            by_run = f"run_id IN ({runs})"
+            predicate = f"({predicate}) OR {by_run}" if predicate else by_run
+            values = [*values, *run_params]
+        if table == "grading_jobs" and "attempt_id" in columns:
+            attempt_columns = _table_columns(conn, "attempts")
+            attempt_filter, attempt_params = scope(attempt_columns)
+            if attempt_filter and "attempt_id" in attempt_columns:
+                by_attempt = f"attempt_id IN (SELECT attempt_id FROM attempts WHERE {attempt_filter})"
+                predicate = f"({predicate}) OR {by_attempt}" if predicate else by_attempt
+                values = [*values, *attempt_params]
+        if predicate:
+            conn.execute(f"DELETE FROM {table} WHERE {predicate}", values)
+
+    if "key" in _table_columns(conn, "deleted_result_keys"):
+        prefixes = [f"run:{run_id}:" for run_id in run_ids]
+        prefixes.append(f"{token}:" if session_id is None else f"{token}:{session_id}:")
+        conn.executemany(
+            "DELETE FROM deleted_result_keys WHERE substr(key, 1, length(?)) = ?",
+            [(prefix, prefix) for prefix in prefixes],
+        )
+    conn.execute(f"DELETE FROM sessions WHERE {session_filter}", params)
+    return session_ids, run_ids
+
 
 def _agg_criteria(recs: list[EvalRunRecord]) -> dict[str, str]:
     """Aggregate per-criterion pass counts across a list of records."""

@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Agents — mat-bench</title>
-  <link rel="stylesheet" href="/static/css/style.css?v=results-actions-2">
+  <link rel="stylesheet" href="/static/css/style.css?v=delete-actions-1">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&family=JetBrains+Mono:wght@400;700&family=Space+Grotesk:wght@300;400;600&display=swap" rel="stylesheet">
 </head>
@@ -62,10 +62,11 @@
             <th style="width:160px">Created</th>
             <th style="width:110px;text-align:center">Evaluations</th>
             <th>Models used</th>
+            <th>Actions</th>
           </tr>
         </thead>
         <tbody id="token-body">
-          <tr><td colspan="5" style="text-align:center;padding:3rem"><div class="spinner" style="margin:auto"></div></td></tr>
+          <tr><td colspan="6" style="text-align:center;padding:3rem"><div class="spinner" style="margin:auto"></div></td></tr>
         </tbody>
       </table>
     </div>
@@ -86,7 +87,7 @@
               <th style="width:130px">Weighted Score</th>
               <th>Models</th>
               <th style="width:160px">Date</th>
-              <th style="width:190px;text-align:center">Actions</th>
+              <th>Actions</th>
             </tr>
           </thead>
           <tbody id="session-body">
@@ -111,10 +112,25 @@
         <tbody id="session-results-body"></tbody>
       </table>
     </div>
+    <div class="toast-container" data-dialog-toasts role="status"></div>
   </dialog>
 
-  <div class="toast-container" id="toasts"></div>
+  <dialog id="confirm-delete-dialog" class="confirm-delete-dialog"
+    aria-labelledby="confirm-delete-title" aria-describedby="confirm-delete-impact">
+    <form id="confirm-delete-form">
+      <h2 id="confirm-delete-title"></h2>
+      <p id="confirm-delete-item" class="delete-item"></p>
+      <p id="confirm-delete-impact" class="delete-impact"></p>
+      <div class="row-actions confirm-delete-actions">
+        <button type="button" class="btn btn-sm" id="cancel-delete" autofocus>Cancel</button>
+        <button type="submit" class="btn btn-sm btn-danger-ghost" id="confirm-delete">Confirm delete</button>
+      </div>
+    </form>
+    <div class="toast-container" data-dialog-toasts role="status"></div>
+  </dialog>
+
+  <div class="toast-container" id="toasts" role="status"></div>
   <script src="/static/js/auth.js"></script>
-  <script src="/static/js/tokens.js?v=results-actions-2"></script>
+  <script src="/static/js/tokens.js?v=delete-actions-1"></script>
 </body>
 </html>

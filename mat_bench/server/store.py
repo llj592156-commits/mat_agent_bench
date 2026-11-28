@@ -41,6 +41,10 @@ class TokenStore:
             ).fetchall()
         return {r[0]: {"token": r[0], "created_at": r[1]} for r in rows}
 
+    def has_token(self, token: str) -> bool:
+        with self._lock:
+            return self._conn.execute("SELECT 1 FROM tokens WHERE token = ?", (token,)).fetchone() is not None
+
     def save_token(self, token: str, created_at: datetime) -> None:
         with self._lock:
             self._conn.execute(
@@ -147,11 +151,27 @@ class SessionStore:
             )
         self._conn.commit()
 
-    def load_sessions(self) -> dict[str, dict]:
+    def use_token_db(self, path: Path) -> None:
+        with self._lock:
+            self._conn.execute("ATTACH DATABASE ? AS auth", (str(path),))
+
+    def get_session(self, session_id: str) -> dict | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT token, model_name, created_at FROM sessions WHERE session_id = ?",
+                (session_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        return {"session_id": session_id, "token": row[0], "model_name": row[1], "created_at": row[2]}
+
+    def load_sessions(self, token: str | None = None) -> dict[str, dict]:
         """Return sessions as {session_id: {...}}."""
         with self._lock:
+            query = "SELECT session_id, token, model_name, created_at FROM sessions"
             rows = self._conn.execute(
-                "SELECT session_id, token, model_name, created_at FROM sessions"
+                query if token is None else query + " WHERE token = ?",
+                () if token is None else (token,),
             ).fetchall()
         return {
             r[0]: {"session_id": r[0], "token": r[1], "model_name": r[2], "created_at": r[3]}
@@ -164,14 +184,19 @@ class SessionStore:
         token: str,
         model_name: str,
         created_at: datetime,
-    ) -> None:
-        with self._lock:
-            self._conn.execute(
-                "INSERT OR REPLACE INTO sessions(session_id, token, model_name, created_at)"
-                " VALUES (?, ?, ?, ?)",
-                (session_id, token, model_name, created_at.isoformat()),
-            )
-            self._conn.commit()
+        *,
+        require_token: bool = False,
+    ) -> bool:
+        query = (
+            "INSERT OR REPLACE INTO sessions(session_id, token, model_name, created_at)"
+            " SELECT ?, ?, ?, ?"
+        )
+        params = (session_id, token, model_name, created_at.isoformat())
+        if require_token:
+            query += " WHERE EXISTS (SELECT 1 FROM auth.tokens WHERE token = ?)"
+            params += (token,)
+        with self._lock, self._conn:
+            return self._conn.execute(query, params).rowcount == 1
 
     def load_results(self) -> dict[str, tuple[str, str, dict]]:
         """Return {key: (token, session_id, record_dict)}."""
@@ -195,14 +220,19 @@ class SessionStore:
         token: str,
         session_id: str,
         record_json: str,
+        *,
+        require_session: bool = False,
     ) -> None:
-        with self._lock:
-            self._conn.execute(
-                "INSERT OR REPLACE INTO results(key, token, session_id, record_json)"
-                " VALUES (?, ?, ?, ?)",
-                (key, token, session_id, record_json),
-            )
-            self._conn.commit()
+        query = (
+            "INSERT OR REPLACE INTO results(key, token, session_id, record_json)"
+            " SELECT ?, ?, ?, ?"
+        )
+        params = (key, token, session_id, record_json)
+        if require_session:
+            query += " WHERE EXISTS (SELECT 1 FROM sessions WHERE session_id = ? AND token = ?)"
+            params += (session_id, token)
+        with self._lock, self._conn:
+            self._conn.execute(query, params)
 
     def result_rows(
         self, token: str, session_id: str | None = None, *, key: str | None = None,
@@ -242,14 +272,14 @@ class SessionStore:
 
     def record_task_start(
         self, session_id: str, question_id: str, started_at: datetime
-    ) -> None:
-        with self._lock:
-            self._conn.execute(
+    ) -> bool:
+        with self._lock, self._conn:
+            cursor = self._conn.execute(
                 "INSERT OR REPLACE INTO task_starts(session_id, question_id, started_at)"
-                " VALUES (?, ?, ?)",
-                (session_id, question_id, started_at.isoformat()),
+                " SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM sessions WHERE session_id = ?)",
+                (session_id, question_id, started_at.isoformat(), session_id),
             )
-            self._conn.commit()
+            return cursor.rowcount == 1
 
     def get_task_start(
         self, session_id: str, question_id: str
@@ -285,24 +315,25 @@ class SessionStore:
         session_id: str,
         run_json: str,
         created_at: datetime,
-    ) -> None:
-        with self._lock:
-            self._conn.execute(
+    ) -> bool:
+        with self._lock, self._conn:
+            cursor = self._conn.execute(
                 "INSERT OR REPLACE INTO runs(run_id, token, session_id, run_json, created_at)"
-                " VALUES (?, ?, ?, ?, ?)",
-                (run_id, token, session_id, run_json, created_at.isoformat()),
+                " SELECT ?, ?, ?, ?, ? WHERE EXISTS ("
+                "SELECT 1 FROM sessions WHERE session_id = ? AND token = ?)",
+                (run_id, token, session_id, run_json, created_at.isoformat(), session_id, token),
             )
-            self._conn.commit()
+            return cursor.rowcount == 1
 
     def record_run_task_start(
         self, run_id: str, question_id: str, started_at: datetime
-    ) -> datetime:
+    ) -> datetime | None:
         """Record the first task start and return the authoritative timestamp."""
         with self._lock:
             self._conn.execute(
                 "INSERT OR IGNORE INTO run_task_starts(run_id, question_id, started_at)"
-                " VALUES (?, ?, ?)",
-                (run_id, question_id, started_at.isoformat()),
+                " SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM runs WHERE run_id = ?)",
+                (run_id, question_id, started_at.isoformat(), run_id),
             )
             row = self._conn.execute(
                 "SELECT started_at FROM run_task_starts"
@@ -310,7 +341,7 @@ class SessionStore:
                 (run_id, question_id),
             ).fetchone()
             self._conn.commit()
-        return datetime.fromisoformat(row[0])
+        return datetime.fromisoformat(row[0]) if row else None
 
     def load_run_task_starts(self) -> dict[tuple[str, str], datetime]:
         """Return run-scoped task starts for in-process access."""
@@ -329,13 +360,14 @@ class SessionStore:
         question_id: str,
         idempotency_key: str,
         created_at: datetime,
-    ) -> tuple[dict, bool]:
+    ) -> tuple[dict | None, bool]:
         """Create one attempt atomically, returning (record, created)."""
         with self._lock:
             cursor = self._conn.execute(
                 "INSERT OR IGNORE INTO attempts("
                 "attempt_id, token, session_id, run_id, question_id, "
-                "idempotency_key, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                "idempotency_key, status, created_at) SELECT ?, ?, ?, ?, ?, ?, ?, ?"
+                " WHERE EXISTS (SELECT 1 FROM runs WHERE run_id = ?)",
                 (
                     attempt_id,
                     token,
@@ -345,6 +377,7 @@ class SessionStore:
                     idempotency_key,
                     "queued",
                     created_at.isoformat(),
+                    run_id,
                 ),
             )
             row = self._conn.execute(
@@ -354,6 +387,8 @@ class SessionStore:
                 (run_id, question_id, idempotency_key),
             ).fetchone()
             self._conn.commit()
+        if row is None:
+            return None, False
         return (
             {
                 "attempt_id": row[0],
@@ -405,13 +440,14 @@ class SessionStore:
         run_id: str,
         question_id: str,
         created_at: datetime,
-    ) -> dict:
+    ) -> dict | None:
         """Create a queued grading job for an attempt."""
         timestamp = created_at.isoformat()
         with self._lock:
             self._conn.execute(
                 "INSERT INTO grading_jobs(job_id, attempt_id, token, session_id, run_id, "
-                "question_id, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "question_id, status, created_at, updated_at) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?"
+                " WHERE EXISTS (SELECT 1 FROM attempts WHERE attempt_id = ?)",
                 (
                     job_id,
                     attempt_id,
@@ -422,10 +458,11 @@ class SessionStore:
                     "queued",
                     timestamp,
                     timestamp,
+                    attempt_id,
                 ),
             )
             self._conn.commit()
-        return self.get_grading_job(job_id)  # type: ignore[return-value]
+        return self.get_grading_job(job_id)
 
     def get_grading_job(self, job_id: str) -> dict | None:
         with self._lock:
