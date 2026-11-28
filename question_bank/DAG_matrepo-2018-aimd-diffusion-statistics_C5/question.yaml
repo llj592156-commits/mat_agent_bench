@@ -1,0 +1,234 @@
+id: DAG_matrepo-2018-aimd-diffusion-statistics_C5
+task_type: material_characterization
+capabilities:
+- scientific_reasoning
+- data_handling
+domain: battery
+difficulty: hard
+intent: Statistical variance model and error propagation for diffusional properties
+human_prompt_seed: |-
+  ## Project Design Context (C0)
+
+  **Title**
+
+  Statistical Reliability of Diffusional Properties Extracted from Ab Initio Molecular Dynamics
+
+  **Scientific objective**
+
+  Build and demonstrate a reproducible procedure that extracts tracer diffusivity D and ionic conductivity sigma from AIMD and classical MD trajectories of fast alkali-ion conductors with minimal fitting bias, and that quantifies the statistical uncertainty of D, of the activation energy Ea, and of the extrapolated room-temperature conductivity as a function of the number of diffusion events actually sampled. Deliverables: ordered simulation cells and production decks, production trajectories, a reusable analysis library, a variance law, uncertainty-weighted Arrhenius fits, and a final activation-energy and conductivity table with error bounds.
+
+  **Target materials and states**
+
+  - Li1.33Ti1.67Al0.33(PO4)3 (LATP, NASICON type, from LiTi2(PO4)3 by Al substitution on Ti plus extra Li)
+  - Li10GeP2S12 (LGPS)
+  - Li7La3Zr2O12 cubic garnet (LLZO)
+  - RbAg4I5 (Ag+ conductor)
+  - High-temperature NVT solid-state diffusion in the fast-ion regime, no applied pressure
+
+  **Mandatory global protocols**
+
+  - AIMD uses VASP PAW-PBE, non-spin-polarized, Gamma-point-only k-sampling, 2 fs timestep, NVT Nose-Hoover, velocity-Verlet, Born-Oppenheimer dynamics.
+  - Garnet classical MD uses LAMMPS, 2 fs, NVT Nose-Hoover, with the Adams and Rao garnet potential (J. Mater. Chem. 22, 1426 (2012)).
+  - D is the tracer diffusivity from the slope of MSD versus time interval via the Einstein relation with d = 3; sigma follows Nernst-Einstein. These definitions are not to be substituted.
+  - Statistical variance of D and sigma must be derived from the number of sampled diffusion events, never from the R^2 of the linear fit.
+  - Ea comes from Arrhenius fitting of log D versus 1/T with per-point statistical uncertainties used as regression weights.
+
+  **Workspace and I/O conventions**
+
+  - structures/ for CIF and POSCAR cells
+  - inputs/vasp/<material>/<T>K/ for INCAR, KPOINTS, POSCAR
+  - inputs/lammps/ for LAMMPS inputs and potential files
+  - trajectories/ for parsed per-run trajectories
+  - src/ for the analysis library
+  - results/ for JSON and CSV summaries
+  - Units: eV, Angstrom, fs and ps, cm^2/s for D, mS/cm for sigma
+
+  **Implementation freedom**
+
+  - Crystal source may be ICSD, Materials Project, or explicit lattice plus Wyckoff construction.
+  - Supercell size, temperature ladder, segment length and Python library stack are agent judgment subject to minimum-image and statistics sanity checks.
+  - The ordering scheme for disordered mobile-ion sublattices is not prescribed, only charge neutrality and physical plausibility.
+
+  ## Task
+
+  Extend src/aimd_stats/ with three modules. (a) variance.py: split a long trajectory into non-overlapping independent sub-runs, extract D from each with the ISSUE-04 engine, take Dtrue from the longest available run, and compute the standard deviation and relative standard deviation of D. Define the effective number of sampled hops from the maximum total squared displacement and the mean distance a between neighbouring mobile-ion sites (available in results/c1_setup_manifest.json), then fit the empirical dependence of the relative standard deviation on effective hops with the form RSD = A/sqrt(Neff) + B, reporting A, B and fit quality. (b) arrhenius.py: weighted linear regression of log(D) versus 1/T in which each point carries the inverse square of its standard deviation in log(D) derived from the variance model, propagating standard regression errors to the activation energy, the prefactor, and any extrapolated conductivity. (c) accessibility.py: with transition-state-theory estimate D = a^2 * nu * exp(-Ea/(kT)) and nu = 1e12 Hz, produce a grid of D versus Ea and T, and for a reference cell with V = 1000 Angstrom^3, 20 mobile ions, a = 3 Angstrom and 1 ns AIMD compute the minimum D and the corresponding maximum Ea / minimum T needed to reach a target relative standard deviation. Write results/c5_variance_model.json (A, B, r2, n_runs, per-material a_angstrom), results/c5_arrhenius.json (per material: Ea_eV, Ea_err_eV, D0, weighted_slope, unweighted_slope) and results/c5_accessibility.json (D grid over Ea and T plus minimum-D thresholds per target RSD).
+tags:
+- phy_md
+- chem_electrolyte
+- li_superionic_conductors
+- diffusivity
+- nernst_einstein
+- statistical_error_analysis
+- eng_vasp
+- eng_lammps
+- wf_postprocess
+data_files: []
+reference_answers:
+- key: artifact_1
+  value: src/aimd_stats/variance.py
+  workspace_resolve: recursive
+- key: artifact_2
+  value: src/aimd_stats/arrhenius.py
+  workspace_resolve: recursive
+- key: artifact_3
+  value: src/aimd_stats/accessibility.py
+  workspace_resolve: recursive
+- key: artifact_4
+  value: results/c5_variance_model.json
+  workspace_resolve: recursive
+- key: artifact_5
+  value: results/c5_arrhenius.json
+  workspace_resolve: recursive
+- key: artifact_6
+  value: results/c5_accessibility.json
+  workspace_resolve: recursive
+- key: pytest_python_files_compile_and_import
+  value:
+    script: tests/test_dag_checks.py
+    nodeid: test_python_files_compile_and_import
+    timeout_sec: 60
+    python_path:
+    - src
+    - .
+- key: pytest_json_schema_and_finiteness
+  value:
+    script: tests/test_dag_checks.py
+    nodeid: test_json_schema_and_finiteness
+    timeout_sec: 60
+    python_path:
+    - src
+    - .
+- key: pytest_workspace_unit_tests_or_cli_help
+  value:
+    script: tests/test_dag_checks.py
+    nodeid: test_workspace_unit_tests_or_cli_help
+    timeout_sec: 60
+    python_path:
+    - src
+    - .
+- key: invariant_1
+  value: For independent synthetic runs sharing one true D, reported sD/Dtrue decreases monotonically
+    with increasing sub-run length and lies in (0, 1].
+- key: invariant_2
+  value: For noiseless synthetic D(T) generated from known Ea and D0, the weighted regression recovers
+    Ea and ln(D0) to 1e-6 relative.
+- key: invariant_3
+  value: For every point the reported sigma_logD equals sD/D within 1e-9 relative.
+- key: target_1
+  value: 'transition-state benchmark. accessibility.py returns D for a = 3 Angstrom, Ea = 0.20 eV, T =
+    300 K equal to a^2 * nu * exp(-Ea/(kT)) evaluated independently in the test to 1e-6 relative. Eq.
+    10 and Fig. 5: D = a^2 * nu * exp(-Ea/(kT)) with nu = 1e12 Hz.'
+- key: target_2
+  value: 'RSD ordering with hop count. Predicted RSD strictly decreases with Neff and satisfies RSD(50)
+    > RSD(100) > RSD(150) > RSD(200); with the fitted A and B, RSD at Neff = 3200 is below 0.15. Results
+    and Eq. 8: RSD 52, 38 and 32 percent for Neff = 50, 100, 150; about 28 percent at Neff = 200; about
+    10 percent at Neff = 3200.'
+- key: target_3
+  value: 'weighting improves activation energy. On a synthetic heteroscedastic dataset whose lowest-temperature
+    points have 3x larger sigma_logD, the weighted Ea is within 5 percent of the generating value while
+    the unweighted estimate deviates by more than 10 percent. Results ''Estimating errors of diffusional
+    properties from Arrhenius relation'' and Eq. 7 / Fig. 6: inverse square of the standard deviation
+    of log(D) must be used as the weight.'
+- key: validation_1
+  value: Each of the three modules runs on bundled synthetic input
+- key: validation_2
+  workspace_resolve: recursive
+  value:
+    filename: results/c5_variance_model.json
+    checks:
+    - key: n_runs
+      min: 4.0
+- key: validation_2_qualitative
+  value: every Arrhenius entry contains at least 4 (T, D) points.
+scoring_checklist:
+- id: artifact_1
+  criterion: '[Must] Produce `src/aimd_stats/variance.py`.'
+  verify: artifact_exists
+  weight: 0.0125
+- id: artifact_2
+  criterion: '[Must] Produce `src/aimd_stats/arrhenius.py`.'
+  verify: artifact_exists
+  weight: 0.0125
+- id: artifact_3
+  criterion: '[Must] Produce `src/aimd_stats/accessibility.py`.'
+  verify: artifact_exists
+  weight: 0.0125
+- id: artifact_4
+  criterion: '[Must] Produce `results/c5_variance_model.json`.'
+  verify: artifact_exists
+  weight: 0.0125
+- id: artifact_5
+  criterion: '[Must] Produce `results/c5_arrhenius.json`.'
+  verify: artifact_exists
+  weight: 0.0125
+- id: artifact_6
+  criterion: '[Must] Produce `results/c5_accessibility.json`.'
+  verify: artifact_exists
+  weight: 0.0125
+- id: pytest_python_files_compile_and_import
+  criterion: '[Must] Declared Python files compile and source modules import.'
+  verify: pytest_check
+  weight: 0.0125
+- id: pytest_json_schema_and_finiteness
+  criterion: '[Must] Declared JSON objects contain their required keys and finite values.'
+  verify: pytest_check
+  weight: 0.0125
+- id: pytest_workspace_unit_tests_or_cli_help
+  criterion: '[Must] Declared CLI modules load and any submitted workspace tests pass.'
+  verify: pytest_check
+  weight: 0.0125
+- id: invariant_1
+  criterion: '[Must] For independent synthetic runs sharing one true D, reported sD/Dtrue decreases monotonically
+    with increasing sub-run length and lies in (0, 1]. Evaluate the submitted code and results. A separate
+    test for this criterion is optional.'
+  verify: llm_binary_judge
+  weight: 0.1167
+- id: invariant_2
+  criterion: '[Must] For noiseless synthetic D(T) generated from known Ea and D0, the weighted regression
+    recovers Ea and ln(D0) to 1e-6 relative. Evaluate the submitted code and results. A separate test
+    for this criterion is optional.'
+  verify: llm_binary_judge
+  weight: 0.1167
+- id: invariant_3
+  criterion: '[Must] For every point the reported sigma_logD equals sD/D within 1e-9 relative. Evaluate
+    the submitted code and results. A separate test for this criterion is optional.'
+  verify: llm_binary_judge
+  weight: 0.1166
+- id: target_1
+  criterion: '[Must] transition-state benchmark. accessibility.py returns D for a = 3 Angstrom, Ea = 0.20
+    eV, T = 300 K equal to a^2 * nu * exp(-Ea/(kT)) evaluated independently in the test to 1e-6 relative.
+    Eq. 10 and Fig. 5: D = a^2 * nu * exp(-Ea/(kT)) with nu = 1e12 Hz. Evaluate the submitted code and
+    results. A separate test for this criterion is optional.'
+  verify: llm_binary_judge
+  weight: 0.1667
+- id: target_2
+  criterion: '[Must] RSD ordering with hop count. Predicted RSD strictly decreases with Neff and satisfies
+    RSD(50) > RSD(100) > RSD(150) > RSD(200); with the fitted A and B, RSD at Neff = 3200 is below 0.15.
+    Results and Eq. 8: RSD 52, 38 and 32 percent for Neff = 50, 100, 150; about 28 percent at Neff = 200;
+    about 10 percent at Neff = 3200. Evaluate the submitted code and results. A separate test for this
+    criterion is optional.'
+  verify: llm_binary_judge
+  weight: 0.1667
+- id: target_3
+  criterion: '[Must] weighting improves activation energy. On a synthetic heteroscedastic dataset whose
+    lowest-temperature points have 3x larger sigma_logD, the weighted Ea is within 5 percent of the generating
+    value while the unweighted estimate deviates by more than 10 percent. Results ''Estimating errors
+    of diffusional properties from Arrhenius relation'' and Eq. 7 / Fig. 6: inverse square of the standard
+    deviation of log(D) must be used as the weight. Evaluate the submitted code and results. A separate
+    test for this criterion is optional.'
+  verify: llm_binary_judge
+  weight: 0.1666
+- id: validation_1
+  criterion: '[Suggested] Each of the three modules runs on bundled synthetic input Evaluate the submitted
+    code and results. A separate test for this criterion is optional.'
+  verify: llm_binary_judge
+  weight: 0.0125
+- id: validation_2
+  criterion: '[Suggested] Check the bounds for n_runs in results/c5_variance_model.json.'
+  verify: text_file_numeric_range
+  weight: 0.0125
+- id: validation_2_qualitative
+  criterion: '[Suggested] every Arrhenius entry contains at least 4 (T, D) points. Evaluate the submitted
+    code and results. A separate test for this criterion is optional.'
+  verify: llm_binary_judge
+  weight: 0.0125

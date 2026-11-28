@@ -130,7 +130,7 @@ class Registry:
             _logger.warning('failed to validate %s: %s', path, exc)
             return
 
-        question = Question(item=item, question_dir=path.parent)
+        question = Question(item=item, question_dir=path.parent.resolve())
         if item.id in self._questions:
             _logger.warning('duplicate question id: %s', item.id)
         self._questions[item.id] = question

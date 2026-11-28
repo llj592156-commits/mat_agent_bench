@@ -7,6 +7,7 @@ into a single module with all non-LLM verification logic.
 from __future__ import annotations
 
 import json
+import os
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -21,6 +22,7 @@ from ..schemas import (
     TokenUsageRecord,
 )
 from ..validators import (
+    run_pytest_check,
     check_atomworld_active_task,
     check_atom_count,
     check_bond_angle,
@@ -247,6 +249,54 @@ def build_safety_eval_record(
 # ---------------------------------------------------------------------------
 
 
+def _workspace_json_excerpts(workspace_dir: str) -> str:
+    """Read bounded excerpts of submitted JSON files within the workspace."""
+    header = 'Workspace JSON excerpts (submitted data):'
+    remaining = 4000 - len(header)
+    sections = [header]
+    candidates = []
+    try:
+        root = Path(workspace_dir).resolve()
+        for directory, _, filenames in os.walk(root):
+            for filename in filenames:
+                path = Path(directory) / filename
+                if path.suffix.lower() == '.json':
+                    relative = path.relative_to(root)
+                    preferred = (
+                        relative.parts[0].lower() == 'results'
+                        or 'manifest' in path.stem.lower()
+                    )
+                    candidates.append((not preferred, relative.as_posix()))
+    except (OSError, RuntimeError, ValueError):
+        return ''
+
+    for _, name in sorted(candidates):
+        label = '\n' + json.dumps(name, ensure_ascii=False) + '\n'
+        limit = min(1200, remaining - len(label))
+        if limit < 100:
+            continue
+        try:
+            path = (root / name).resolve()
+            if not path.is_relative_to(root) or not path.is_file():
+                continue
+            with path.open('rb') as file:
+                raw = file.read(20 * 1024 + 1)
+            if len(raw) > 20 * 1024:
+                continue
+            value = json.loads(raw)
+            excerpt = json.dumps(value, ensure_ascii=False)
+        except (OSError, RuntimeError, ValueError):
+            continue
+        if len(excerpt) > limit:
+            marker = ' [truncated]'
+            excerpt = excerpt[:limit - len(marker)] + marker
+        sections.append(label + excerpt)
+        remaining -= len(label) + len(excerpt)
+        if remaining < 100:
+            break
+    return ''.join(sections) if len(sections) > 1 else ''
+
+
 def build_llm_context(
     *,
     question: QuestionItem,
@@ -269,6 +319,9 @@ def build_llm_context(
         lines.append(f'Total duration_ms: {evidence.duration_ms}')
         if evidence.workspace_dir:
             lines.append(f'Workspace: {evidence.workspace_dir}')
+            excerpts = _workspace_json_excerpts(evidence.workspace_dir)
+            if excerpts:
+                lines.append(excerpts)
 
         if evidence.artifacts and not include_tool_calls:
             names = [a.path for a in evidence.artifacts[:40]]
@@ -417,6 +470,18 @@ def check_molcrys_local_env_from_evidence(
         expected_formula=expected_formula,
         z_value=z_value,
     )
+
+
+def check_pytest_from_evidence(
+    evidence: EvidenceBundle | None,
+    ref: ReferenceAnswer,
+    question_dir: Path | None,
+) -> tuple[bool, str]:
+    if evidence is None or not evidence.workspace_dir:
+        return False, 'workspace unavailable for pytest_check'
+    if not isinstance(ref.value, dict):
+        return False, 'pytest_check requires a reference value dictionary'
+    return run_pytest_check(Path(evidence.workspace_dir), question_dir, ref.value)
 
 
 def check_atomworld_active_task_from_evidence(

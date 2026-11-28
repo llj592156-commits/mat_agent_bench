@@ -1,0 +1,105 @@
+id: DBG_matrepo-2018-aimd-diffusion-statistics_debug_pbc-wrapping-msd-saturation
+task_type: simulation
+capabilities:
+- scientific_reasoning
+- data_handling
+domain: battery
+difficulty: medium
+intent: Diagnose and fix a scientific workflow defect from C4.
+human_prompt_seed: |-
+  ## Project Design Context (C0)
+
+  **Title**
+
+  Statistical Reliability of Diffusional Properties Extracted from Ab Initio Molecular Dynamics
+
+  **Scientific objective**
+
+  Build and demonstrate a reproducible procedure that extracts tracer diffusivity D and ionic conductivity sigma from AIMD and classical MD trajectories of fast alkali-ion conductors with minimal fitting bias, and that quantifies the statistical uncertainty of D, of the activation energy Ea, and of the extrapolated room-temperature conductivity as a function of the number of diffusion events actually sampled. Deliverables: ordered simulation cells and production decks, production trajectories, a reusable analysis library, a variance law, uncertainty-weighted Arrhenius fits, and a final activation-energy and conductivity table with error bounds.
+
+  **Target materials and states**
+
+  - Li1.33Ti1.67Al0.33(PO4)3 (LATP, NASICON type, from LiTi2(PO4)3 by Al substitution on Ti plus extra Li)
+  - Li10GeP2S12 (LGPS)
+  - Li7La3Zr2O12 cubic garnet (LLZO)
+  - RbAg4I5 (Ag+ conductor)
+  - High-temperature NVT solid-state diffusion in the fast-ion regime, no applied pressure
+
+  **Mandatory global protocols**
+
+  - AIMD uses VASP PAW-PBE, non-spin-polarized, Gamma-point-only k-sampling, 2 fs timestep, NVT Nose-Hoover, velocity-Verlet, Born-Oppenheimer dynamics.
+  - Garnet classical MD uses LAMMPS, 2 fs, NVT Nose-Hoover, with the Adams and Rao garnet potential (J. Mater. Chem. 22, 1426 (2012)).
+  - D is the tracer diffusivity from the slope of MSD versus time interval via the Einstein relation with d = 3; sigma follows Nernst-Einstein. These definitions are not to be substituted.
+  - Statistical variance of D and sigma must be derived from the number of sampled diffusion events, never from the R^2 of the linear fit.
+  - Ea comes from Arrhenius fitting of log D versus 1/T with per-point statistical uncertainties used as regression weights.
+
+  **Workspace and I/O conventions**
+
+  - structures/ for CIF and POSCAR cells
+  - inputs/vasp/<material>/<T>K/ for INCAR, KPOINTS, POSCAR
+  - inputs/lammps/ for LAMMPS inputs and potential files
+  - trajectories/ for parsed per-run trajectories
+  - src/ for the analysis library
+  - results/ for JSON and CSV summaries
+  - Units: eV, Angstrom, fs and ps, cm^2/s for D, mS/cm for sigma
+
+  **Implementation freedom**
+
+  - Crystal source may be ICSD, Materials Project, or explicit lattice plus Wyckoff construction.
+  - Supercell size, temperature ladder, segment length and Python library stack are agent judgment subject to minimum-image and statistics sanity checks.
+  - The ordering scheme for disordered mobile-ion sublattices is not prescribed, only charge neutrality and physical plausibility.
+
+  ## Task
+
+  **Starting commit** `C4`
+
+  Bug report for the analysis engine. When I run it on the long LATP trajectory, the MSD versus time-interval curve rises, then flattens and even turns slightly downward for lags beyond about a third of the run, and the fitted diffusivity shrinks systematically the longer the trajectory I feed it: a 100 ps slice gives a much larger D than the full run, and D keeps dropping as I add data. Nothing crashes and the fit diagnostics look fine. Short lags are unaffected. Please find and fix the defect in src/aimd_stats/, keep the same CLI and output schema, and prove the fix: add a self-check that runs a synthetic trajectory in which a set of particles is translated by more than one cell length over the run, and confirm the recovered mean squared displacement grows linearly in time with the correct slope. Rerun results/c4_engine_selftest.json and report the recovered D and relative error for both the translating and the diffusing synthetic cases.
+tags:
+- phy_md
+- chem_electrolyte
+- li_superionic_conductors
+- diffusivity
+- nernst_einstein
+- statistical_error_analysis
+- eng_vasp
+- eng_lammps
+- log_diagnosis
+data_files: []
+reference_answers:
+- key: fix_1
+  value: A synthetic trajectory translated uniformly by 1.7 cell lengths recovers D matching the analytic
+    value within 1 percent, and the recovered MSD is linear in lag with R^2 >= 0.999.
+- key: fix_2
+  value: No consecutive-frame displacement in the analyzed trajectory exceeds half the minimum cell height
+    after unwrapping.
+- key: fix_3
+  value: For the diffusive synthetic reference case, recovered D from a trajectory truncated to one third
+    of the full length agrees with the full-length D within 5 percent.
+- key: fix_4
+  value: MSD(Delta_t) is non-decreasing for a uniformly translating system, and the engine's reported
+    per-axis diffusion coefficient scales as expected with the number of dimensions.
+scoring_checklist:
+- id: fix_1
+  criterion: '[Must] A synthetic trajectory translated uniformly by 1.7 cell lengths recovers D matching
+    the analytic value within 1 percent, and the recovered MSD is linear in lag with R^2 >= 0.999. Evaluate
+    the submitted code and results. A separate test for this criterion is optional.'
+  verify: llm_binary_judge
+  weight: 0.25
+- id: fix_2
+  criterion: '[Must] No consecutive-frame displacement in the analyzed trajectory exceeds half the minimum
+    cell height after unwrapping. Evaluate the submitted code and results. A separate test for this criterion
+    is optional.'
+  verify: llm_binary_judge
+  weight: 0.25
+- id: fix_3
+  criterion: '[Must] For the diffusive synthetic reference case, recovered D from a trajectory truncated
+    to one third of the full length agrees with the full-length D within 5 percent. Evaluate the submitted
+    code and results. A separate test for this criterion is optional.'
+  verify: llm_binary_judge
+  weight: 0.25
+- id: fix_4
+  criterion: '[Must] MSD(Delta_t) is non-decreasing for a uniformly translating system, and the engine''s
+    reported per-axis diffusion coefficient scales as expected with the number of dimensions. Evaluate
+    the submitted code and results. A separate test for this criterion is optional.'
+  verify: llm_binary_judge
+  weight: 0.25

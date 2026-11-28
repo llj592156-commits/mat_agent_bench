@@ -1,0 +1,107 @@
+id: DBG_matrepo-2018-aimd-diffusion-statistics_debug_unweighted-arrhenius-fit
+task_type: simulation
+capabilities:
+- scientific_reasoning
+- data_handling
+domain: battery
+difficulty: medium
+intent: Diagnose and fix a scientific workflow defect from C5.
+human_prompt_seed: |-
+  ## Project Design Context (C0)
+
+  **Title**
+
+  Statistical Reliability of Diffusional Properties Extracted from Ab Initio Molecular Dynamics
+
+  **Scientific objective**
+
+  Build and demonstrate a reproducible procedure that extracts tracer diffusivity D and ionic conductivity sigma from AIMD and classical MD trajectories of fast alkali-ion conductors with minimal fitting bias, and that quantifies the statistical uncertainty of D, of the activation energy Ea, and of the extrapolated room-temperature conductivity as a function of the number of diffusion events actually sampled. Deliverables: ordered simulation cells and production decks, production trajectories, a reusable analysis library, a variance law, uncertainty-weighted Arrhenius fits, and a final activation-energy and conductivity table with error bounds.
+
+  **Target materials and states**
+
+  - Li1.33Ti1.67Al0.33(PO4)3 (LATP, NASICON type, from LiTi2(PO4)3 by Al substitution on Ti plus extra Li)
+  - Li10GeP2S12 (LGPS)
+  - Li7La3Zr2O12 cubic garnet (LLZO)
+  - RbAg4I5 (Ag+ conductor)
+  - High-temperature NVT solid-state diffusion in the fast-ion regime, no applied pressure
+
+  **Mandatory global protocols**
+
+  - AIMD uses VASP PAW-PBE, non-spin-polarized, Gamma-point-only k-sampling, 2 fs timestep, NVT Nose-Hoover, velocity-Verlet, Born-Oppenheimer dynamics.
+  - Garnet classical MD uses LAMMPS, 2 fs, NVT Nose-Hoover, with the Adams and Rao garnet potential (J. Mater. Chem. 22, 1426 (2012)).
+  - D is the tracer diffusivity from the slope of MSD versus time interval via the Einstein relation with d = 3; sigma follows Nernst-Einstein. These definitions are not to be substituted.
+  - Statistical variance of D and sigma must be derived from the number of sampled diffusion events, never from the R^2 of the linear fit.
+  - Ea comes from Arrhenius fitting of log D versus 1/T with per-point statistical uncertainties used as regression weights.
+
+  **Workspace and I/O conventions**
+
+  - structures/ for CIF and POSCAR cells
+  - inputs/vasp/<material>/<T>K/ for INCAR, KPOINTS, POSCAR
+  - inputs/lammps/ for LAMMPS inputs and potential files
+  - trajectories/ for parsed per-run trajectories
+  - src/ for the analysis library
+  - results/ for JSON and CSV summaries
+  - Units: eV, Angstrom, fs and ps, cm^2/s for D, mS/cm for sigma
+
+  **Implementation freedom**
+
+  - Crystal source may be ICSD, Materials Project, or explicit lattice plus Wyckoff construction.
+  - Supercell size, temperature ladder, segment length and Python library stack are agent judgment subject to minimum-image and statistics sanity checks.
+  - The ordering scheme for disordered mobile-ion sublattices is not prescribed, only charge neutrality and physical plausibility.
+
+  ## Task
+
+  **Starting commit** `C5`
+
+  Bug report for the Arrhenius module. The activation energy of my LATP series keeps drifting every time I change the dataset: dropping the two coolest runs lowers Ea noticeably, adding one more cool run pushes it up beyond the accepted range, while the reported error bar stays tiny (a few meV) and the fit R^2 is 0.999. The same points also show large scatter in the per-run relative standard deviation, and the extrapolated room-temperature conductivity changes by more than a factor of three depending on which low-temperature runs I keep. The variance module reports sensible per-point uncertainties, so I believe the regression is not using them. Fix the fitting path in src/aimd_stats/arrhenius.py so the reported activation energy, prefactor and extrapolated conductivity bounds are statistically defensible, keep the existing output schema, and demonstrate with a checklist run that a point with a large uncertainty no longer dominates the slope.
+tags:
+- phy_md
+- chem_electrolyte
+- li_superionic_conductors
+- diffusivity
+- nernst_einstein
+- statistical_error_analysis
+- eng_vasp
+- eng_lammps
+- log_diagnosis
+data_files: []
+reference_answers:
+- key: fix_1
+  value: For a synthetic dataset generated with known Ea and D0 and heteroscedastic errors (lowest-temperature
+    sigma_logD three times larger), the weighted fit returns Ea within 5 percent of the generating value
+    while an unweighted fit on the same data deviates by more than 10 percent.
+- key: fix_2
+  value: Reported Ea_err_eV grows when the noisiest low-temperature points are included, and the reported
+    sigma_300K bounds widen accordingly, instead of staying near a few meV.
+- key: fix_3
+  value: Removing the two coolest runs changes the weighted Ea by less than 5 percent, whereas the unweighted
+    estimate shifts by more than 10 percent.
+- key: fix_4
+  value: For noiseless synthetic D(T), the weighted fit still recovers Ea and ln(D0) to 1e-6 relative,
+    confirming the fix does not bias the exact case.
+scoring_checklist:
+- id: fix_1
+  criterion: '[Must] For a synthetic dataset generated with known Ea and D0 and heteroscedastic errors
+    (lowest-temperature sigma_logD three times larger), the weighted fit returns Ea within 5 percent of
+    the generating value while an unweighted fit on the same data deviates by more than 10 percent. Evaluate
+    the submitted code and results. A separate test for this criterion is optional.'
+  verify: llm_binary_judge
+  weight: 0.25
+- id: fix_2
+  criterion: '[Must] Reported Ea_err_eV grows when the noisiest low-temperature points are included, and
+    the reported sigma_300K bounds widen accordingly, instead of staying near a few meV. Evaluate the
+    submitted code and results. A separate test for this criterion is optional.'
+  verify: llm_binary_judge
+  weight: 0.25
+- id: fix_3
+  criterion: '[Must] Removing the two coolest runs changes the weighted Ea by less than 5 percent, whereas
+    the unweighted estimate shifts by more than 10 percent. Evaluate the submitted code and results. A
+    separate test for this criterion is optional.'
+  verify: llm_binary_judge
+  weight: 0.25
+- id: fix_4
+  criterion: '[Must] For noiseless synthetic D(T), the weighted fit still recovers Ea and ln(D0) to 1e-6
+    relative, confirming the fix does not bias the exact case. Evaluate the submitted code and results.
+    A separate test for this criterion is optional.'
+  verify: llm_binary_judge
+  weight: 0.25

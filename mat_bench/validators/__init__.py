@@ -2,6 +2,7 @@
 
 from .atomworld import check_atomworld_active_task
 from .checkcif import CheckCIFResult, check_checkcif_no_a_alerts, run_checkcif
+from .pytest_runner import run_pytest_check
 from .molcrys import (
     check_disorder_dan2_integer_formula,
     check_molcrys_local_env,
@@ -32,6 +33,7 @@ from .text import (
 
 __all__ = [
     'check_atomworld_active_task',
+    'run_pytest_check',
     'CheckCIFResult',
     'check_checkcif_no_a_alerts',
     'run_checkcif',

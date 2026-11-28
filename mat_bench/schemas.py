@@ -68,6 +68,7 @@ VerifyLiteral = Literal[
     'answer_json_numeric',
     'json_file_artifacts',
     'atomworld_active_task',
+    'pytest_check',
 ]
 
 CapabilityLiteral = Literal[
@@ -202,6 +203,7 @@ class CriterionResult(BaseModel):
     passed: bool
     reason: str = ''
     verify_method: str = ''
+    judge_error: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -295,6 +297,7 @@ class QuestionItem(BaseModel):
             'answer_json_numeric',
             'json_file_artifacts',
             'atomworld_active_task',
+            'pytest_check',
         }
         for item in self.scoring_checklist:
             if item.verify in _needs_ref and item.id not in ref_keys:
@@ -382,6 +385,7 @@ class EvalRunRecord(BaseModel):
     run_status: str
 
     criteria_results: dict[str, CriterionResult] = Field(default_factory=dict)
+    judge_error_count: int = 0
     passed_count: int = 0
     total_count: int = 0
     overall_weighted_score: float = 0.0

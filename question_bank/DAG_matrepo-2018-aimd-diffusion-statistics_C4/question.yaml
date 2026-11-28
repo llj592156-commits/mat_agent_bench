@@ -1,0 +1,236 @@
+id: DAG_matrepo-2018-aimd-diffusion-statistics_C4
+task_type: material_characterization
+capabilities:
+- scientific_reasoning
+- data_handling
+domain: battery
+difficulty: hard
+intent: Reusable MSD/diffusivity/conductivity analysis library with self-tests
+human_prompt_seed: |-
+  ## Project Design Context (C0)
+
+  **Title**
+
+  Statistical Reliability of Diffusional Properties Extracted from Ab Initio Molecular Dynamics
+
+  **Scientific objective**
+
+  Build and demonstrate a reproducible procedure that extracts tracer diffusivity D and ionic conductivity sigma from AIMD and classical MD trajectories of fast alkali-ion conductors with minimal fitting bias, and that quantifies the statistical uncertainty of D, of the activation energy Ea, and of the extrapolated room-temperature conductivity as a function of the number of diffusion events actually sampled. Deliverables: ordered simulation cells and production decks, production trajectories, a reusable analysis library, a variance law, uncertainty-weighted Arrhenius fits, and a final activation-energy and conductivity table with error bounds.
+
+  **Target materials and states**
+
+  - Li1.33Ti1.67Al0.33(PO4)3 (LATP, NASICON type, from LiTi2(PO4)3 by Al substitution on Ti plus extra Li)
+  - Li10GeP2S12 (LGPS)
+  - Li7La3Zr2O12 cubic garnet (LLZO)
+  - RbAg4I5 (Ag+ conductor)
+  - High-temperature NVT solid-state diffusion in the fast-ion regime, no applied pressure
+
+  **Mandatory global protocols**
+
+  - AIMD uses VASP PAW-PBE, non-spin-polarized, Gamma-point-only k-sampling, 2 fs timestep, NVT Nose-Hoover, velocity-Verlet, Born-Oppenheimer dynamics.
+  - Garnet classical MD uses LAMMPS, 2 fs, NVT Nose-Hoover, with the Adams and Rao garnet potential (J. Mater. Chem. 22, 1426 (2012)).
+  - D is the tracer diffusivity from the slope of MSD versus time interval via the Einstein relation with d = 3; sigma follows Nernst-Einstein. These definitions are not to be substituted.
+  - Statistical variance of D and sigma must be derived from the number of sampled diffusion events, never from the R^2 of the linear fit.
+  - Ea comes from Arrhenius fitting of log D versus 1/T with per-point statistical uncertainties used as regression weights.
+
+  **Workspace and I/O conventions**
+
+  - structures/ for CIF and POSCAR cells
+  - inputs/vasp/<material>/<T>K/ for INCAR, KPOINTS, POSCAR
+  - inputs/lammps/ for LAMMPS inputs and potential files
+  - trajectories/ for parsed per-run trajectories
+  - src/ for the analysis library
+  - results/ for JSON and CSV summaries
+  - Units: eV, Angstrom, fs and ps, cm^2/s for D, mS/cm for sigma
+
+  **Implementation freedom**
+
+  - Crystal source may be ICSD, Materials Project, or explicit lattice plus Wyckoff construction.
+  - Supercell size, temperature ladder, segment length and Python library stack are agent judgment subject to minimum-image and statistics sanity checks.
+  - The ordering scheme for disordered mobile-ion sublattices is not prescribed, only charge neutrality and physical plausibility.
+
+  ## Task
+
+  Implement the project's trajectory analysis library under src/aimd_stats/ with a command-line entry point that consumes any trajectory file placed in trajectories/ plus the matching structure/manifest, and does the following. (1) Reconstruct continuous per-ion displacements from a wrapped trajectory, correctly handling periodic-boundary crossings. (2) Compute TMSD(Delta_t) as the sum over mobile ions of squared displacements averaged over all available time origins of length Delta_t, and MSD(Delta_t) = TMSD/N. (3) Determine the fitting window [Delta_t_low, Delta_t_high] from the data itself, excluding the short-time vibrational regime and the long-time poorly sampled regime, rather than fitting the whole curve. (4) Fit the Einstein relation to obtain the tracer diffusivity D with d = 3, plus fit diagnostics. (5) Compute ionic conductivity from D via the Nernst-Einstein relation, cross-check it against a direct TMSD-based expression, and report the effective number of sampled hops. Demonstrate correctness on synthetic trajectories you generate with a known diffusion coefficient. Write results/c4_engine_selftest.json with keys: true_D_cm2_per_s, recovered_D_cm2_per_s, relative_error, fitted_short_time_exponent, window_low_angstrom2, window_high_fraction_ttot, neff, sigma_S_per_cm, engine_version.
+tags:
+- phy_md
+- chem_electrolyte
+- li_superionic_conductors
+- diffusivity
+- nernst_einstein
+- statistical_error_analysis
+- eng_vasp
+- eng_lammps
+- wf_postprocess
+data_files: []
+reference_answers:
+- key: artifact_1
+  value: src/aimd_stats/__init__.py
+  workspace_resolve: recursive
+- key: artifact_2
+  value: src/aimd_stats/msd.py
+  workspace_resolve: recursive
+- key: artifact_3
+  value: src/aimd_stats/cli.py
+  workspace_resolve: recursive
+- key: artifact_4
+  value: results/c4_engine_selftest.json
+  workspace_resolve: recursive
+- key: pytest_python_files_compile_and_import
+  value:
+    script: tests/test_dag_checks.py
+    nodeid: test_python_files_compile_and_import
+    timeout_sec: 60
+    python_path:
+    - src
+    - .
+- key: pytest_json_schema_and_finiteness
+  value:
+    script: tests/test_dag_checks.py
+    nodeid: test_json_schema_and_finiteness
+    timeout_sec: 60
+    python_path:
+    - src
+    - .
+- key: pytest_json_mathematical_consistency
+  value:
+    script: tests/test_dag_checks.py
+    nodeid: test_json_mathematical_consistency
+    timeout_sec: 60
+    python_path:
+    - src
+    - .
+- key: pytest_workspace_unit_tests_or_cli_help
+  value:
+    script: tests/test_dag_checks.py
+    nodeid: test_workspace_unit_tests_or_cli_help
+    timeout_sec: 60
+    python_path:
+    - src
+    - .
+- key: invariant_1
+  value: MSD(0) = 0 and for a free-diffusion synthetic trajectory MSD(Delta_t)/Delta_t is constant within
+    5 percent across the selected window.
+- key: invariant_2
+  value: Reported sigma_S_per_cm equals N*q^2*D/(V*k*T) recomputed independently from the reported D,
+    N, V and T to 1e-6 relative.
+- key: invariant_3
+  value: Adding a constant vector to every position in the trajectory changes the fitted D by less than
+    1e-8 relative.
+- key: target_1
+  workspace_resolve: recursive
+  value:
+    filename: results/c4_engine_selftest.json
+    checks:
+    - key: relative_error
+      max: 0.1
+      min: 0.0
+- key: target_2
+  value: 'ballistic exclusion benefit. On a synthetic trajectory combining confined vibration (amplitude
+    below 0.3*a) with diffusive hops, the auto-selected window returns D within 15 percent of the true
+    long-time D, while a full-curve fit overestimates D by at least 50 percent. Figs. 1-2 and Discussion:
+    including ballistic motion leads to over-estimation of D that is pronounced for curves with small
+    maximum MSD.'
+- key: target_3
+  workspace_resolve: recursive
+  value:
+    filename: results/c4_engine_selftest.json
+    checks:
+    - key: fitted_short_time_exponent
+      min: 1.2
+      max: 1.6
+- key: validation_1
+  value: Running the CLI on a provided synthetic trajectory exits with status 0 and writes results/c4_engine_selftest.json.
+- key: validation_2
+  workspace_resolve: recursive
+  value:
+    filename: results/c4_engine_selftest.json
+    checks:
+    - key: window_high_fraction_ttot
+      min: 1.0e-09
+      max: 1.0
+- key: validation_2_qualitative
+  value: window_low_angstrom2 < max(MSD)
+scoring_checklist:
+- id: artifact_1
+  criterion: '[Must] Produce `src/aimd_stats/__init__.py`.'
+  verify: artifact_exists
+  weight: 0.015
+- id: artifact_2
+  criterion: '[Must] Produce `src/aimd_stats/msd.py`.'
+  verify: artifact_exists
+  weight: 0.015
+- id: artifact_3
+  criterion: '[Must] Produce `src/aimd_stats/cli.py`.'
+  verify: artifact_exists
+  weight: 0.015
+- id: artifact_4
+  criterion: '[Must] Produce `results/c4_engine_selftest.json`.'
+  verify: artifact_exists
+  weight: 0.015
+- id: pytest_python_files_compile_and_import
+  criterion: '[Must] Declared Python files compile and source modules import.'
+  verify: pytest_check
+  weight: 0.015
+- id: pytest_json_schema_and_finiteness
+  criterion: '[Must] Declared JSON objects contain their required keys and finite values.'
+  verify: pytest_check
+  weight: 0.015
+- id: pytest_json_mathematical_consistency
+  criterion: '[Must] Reported JSON values satisfy applicable mathematical identities.'
+  verify: pytest_check
+  weight: 0.0875
+- id: pytest_workspace_unit_tests_or_cli_help
+  criterion: '[Must] Declared CLI modules load and any submitted workspace tests pass.'
+  verify: pytest_check
+  weight: 0.015
+- id: invariant_1
+  criterion: '[Must] MSD(0) = 0 and for a free-diffusion synthetic trajectory MSD(Delta_t)/Delta_t is
+    constant within 5 percent across the selected window. Evaluate the submitted code and results. A separate
+    test for this criterion is optional.'
+  verify: llm_binary_judge
+  weight: 0.0875
+- id: invariant_2
+  criterion: '[Must] Reported sigma_S_per_cm equals N*q^2*D/(V*k*T) recomputed independently from the
+    reported D, N, V and T to 1e-6 relative. Evaluate the submitted code and results. A separate test
+    for this criterion is optional.'
+  verify: llm_binary_judge
+  weight: 0.0875
+- id: invariant_3
+  criterion: '[Must] Adding a constant vector to every position in the trajectory changes the fitted D
+    by less than 1e-8 relative. Evaluate the submitted code and results. A separate test for this criterion
+    is optional.'
+  verify: llm_binary_judge
+  weight: 0.0875
+- id: target_1
+  criterion: '[Must] Check the bounds for relative_error in results/c4_engine_selftest.json.'
+  verify: text_file_numeric_range
+  weight: 0.1667
+- id: target_2
+  criterion: '[Must] ballistic exclusion benefit. On a synthetic trajectory combining confined vibration
+    (amplitude below 0.3*a) with diffusive hops, the auto-selected window returns D within 15 percent
+    of the true long-time D, while a full-curve fit overestimates D by at least 50 percent. Figs. 1-2
+    and Discussion: including ballistic motion leads to over-estimation of D that is pronounced for curves
+    with small maximum MSD. Evaluate the submitted code and results. A separate test for this criterion
+    is optional.'
+  verify: llm_binary_judge
+  weight: 0.1667
+- id: target_3
+  criterion: '[Must] Check the bounds for fitted_short_time_exponent in results/c4_engine_selftest.json.'
+  verify: text_file_numeric_range
+  weight: 0.1666
+- id: validation_1
+  criterion: '[Suggested] Running the CLI on a provided synthetic trajectory exits with status 0 and writes
+    results/c4_engine_selftest.json. Evaluate the submitted code and results. A separate test for this
+    criterion is optional.'
+  verify: llm_binary_judge
+  weight: 0.015
+- id: validation_2
+  criterion: '[Suggested] Check the bounds for window_high_fraction_ttot in results/c4_engine_selftest.json.'
+  verify: text_file_numeric_range
+  weight: 0.015
+- id: validation_2_qualitative
+  criterion: '[Suggested] window_low_angstrom2 < max(MSD) Evaluate the submitted code and results. A separate
+    test for this criterion is optional.'
+  verify: llm_binary_judge
+  weight: 0.015

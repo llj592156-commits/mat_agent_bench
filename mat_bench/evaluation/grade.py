@@ -65,14 +65,18 @@ def grade_question(
     token_usage: TokenUsageRecord | None = None,
     duration_ms: int = 0,
     parallel_checklist_workers: int = 1,
+    question_dir: Path | None = None,
 ) -> QuestionReport:
     """Grade a single question and return a QuestionReport."""
     evaluator = BinaryEvaluator(
         llm_cfg=llm_cfg,
         parallel_checklist_workers=parallel_checklist_workers,
     )
+    if question_dir is None:
+        question_dir = question.question_dir
     record = evaluator.evaluate(
         question=question,
+        question_dir=question_dir.resolve(),
         answer=answer,
         tool_calls=tool_calls,
         evidence=evidence,

@@ -166,21 +166,26 @@ def _collect_json_key_values(obj: Any, key_lower: str) -> list[str]:
                 found.append(formatted)
                 return found
 
-    def _walk(node: Any) -> None:
-        if isinstance(node, dict):
-            for k, v in node.items():
-                if str(k).strip().lower() == key_lower:
-                    formatted = _format_json_scalar(v)
-                    if formatted is not None:
-                        found.append(formatted)
-                if isinstance(v, (dict, list)):
-                    _walk(v)
-        elif isinstance(node, list):
-            for item in node:
-                if isinstance(item, (dict, list)):
-                    _walk(item)
-
-    _walk(obj)
+    # Bare keys resolve at the shallowest matching depth. Preserve occurrence
+    # ordering among matches at that depth.
+    level = [obj]
+    while level:
+        children = []
+        matched = False
+        for node in level:
+            if isinstance(node, dict):
+                for key, value in node.items():
+                    if key.strip().lower() == key_lower:
+                        matched = True
+                        formatted = _format_json_scalar(value)
+                        if formatted:
+                            found.append(formatted)
+                children.extend(v for v in node.values() if isinstance(v, (dict, list)))
+            elif isinstance(node, list):
+                children.extend(v for v in node if isinstance(v, (dict, list)))
+        if matched:
+            return found
+        level = children
     return found
 
 
@@ -217,9 +222,7 @@ def _collect_key_values(raw: str, key: str) -> list[str]:
         except Exception:
             parsed_json = None
         if parsed_json is not None:
-            json_values = _collect_json_key_values(parsed_json, key_lower)
-            if json_values:
-                return json_values
+            return _collect_json_key_values(parsed_json, key_lower)
 
     kv_pattern = re.compile(
         r'''^["']?([A-Za-z0-9_.\-]+)["']?\s*(?:[:=]\s*|\s+)(.+)$'''

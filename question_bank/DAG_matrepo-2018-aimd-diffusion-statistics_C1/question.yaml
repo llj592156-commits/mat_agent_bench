@@ -1,0 +1,194 @@
+id: DAG_matrepo-2018-aimd-diffusion-statistics_C1
+task_type: simulation
+capabilities:
+- structure_manipulation
+- tool_utilization
+domain: battery
+difficulty: medium
+intent: Build diffusion-ready ordered cells and VASP AIMD decks
+human_prompt_seed: |-
+  ## Project Design Context (C0)
+
+  **Title**
+
+  Statistical Reliability of Diffusional Properties Extracted from Ab Initio Molecular Dynamics
+
+  **Scientific objective**
+
+  Build and demonstrate a reproducible procedure that extracts tracer diffusivity D and ionic conductivity sigma from AIMD and classical MD trajectories of fast alkali-ion conductors with minimal fitting bias, and that quantifies the statistical uncertainty of D, of the activation energy Ea, and of the extrapolated room-temperature conductivity as a function of the number of diffusion events actually sampled. Deliverables: ordered simulation cells and production decks, production trajectories, a reusable analysis library, a variance law, uncertainty-weighted Arrhenius fits, and a final activation-energy and conductivity table with error bounds.
+
+  **Target materials and states**
+
+  - Li1.33Ti1.67Al0.33(PO4)3 (LATP, NASICON type, from LiTi2(PO4)3 by Al substitution on Ti plus extra Li)
+  - Li10GeP2S12 (LGPS)
+  - Li7La3Zr2O12 cubic garnet (LLZO)
+  - RbAg4I5 (Ag+ conductor)
+  - High-temperature NVT solid-state diffusion in the fast-ion regime, no applied pressure
+
+  **Mandatory global protocols**
+
+  - AIMD uses VASP PAW-PBE, non-spin-polarized, Gamma-point-only k-sampling, 2 fs timestep, NVT Nose-Hoover, velocity-Verlet, Born-Oppenheimer dynamics.
+  - Garnet classical MD uses LAMMPS, 2 fs, NVT Nose-Hoover, with the Adams and Rao garnet potential (J. Mater. Chem. 22, 1426 (2012)).
+  - D is the tracer diffusivity from the slope of MSD versus time interval via the Einstein relation with d = 3; sigma follows Nernst-Einstein. These definitions are not to be substituted.
+  - Statistical variance of D and sigma must be derived from the number of sampled diffusion events, never from the R^2 of the linear fit.
+  - Ea comes from Arrhenius fitting of log D versus 1/T with per-point statistical uncertainties used as regression weights.
+
+  **Workspace and I/O conventions**
+
+  - structures/ for CIF and POSCAR cells
+  - inputs/vasp/<material>/<T>K/ for INCAR, KPOINTS, POSCAR
+  - inputs/lammps/ for LAMMPS inputs and potential files
+  - trajectories/ for parsed per-run trajectories
+  - src/ for the analysis library
+  - results/ for JSON and CSV summaries
+  - Units: eV, Angstrom, fs and ps, cm^2/s for D, mS/cm for sigma
+
+  **Implementation freedom**
+
+  - Crystal source may be ICSD, Materials Project, or explicit lattice plus Wyckoff construction.
+  - Supercell size, temperature ladder, segment length and Python library stack are agent judgment subject to minimum-image and statistics sanity checks.
+  - The ordering scheme for disordered mobile-ion sublattices is not prescribed, only charge neutrality and physical plausibility.
+
+  ## Task
+
+  Set up the four project materials as simulation-ready cells with complete VASP AIMD decks. Materials: Li1.33Ti1.67Al0.33(PO4)3 (NASICON type, obtained from LiTi2(PO4)3 by substituting Al on the Ti site and inserting the compensating extra Li), Li10GeP2S12, cubic Li7La3Zr2O12 garnet, and RbAg4I5. Obtain each crystal by any valid route (ICSD, Materials Project, or explicit lattice plus Wyckoff positions); what matters is a physically correct ordered representation: any fractional occupancy of the mobile species must be resolved into an explicit, charge-neutral, non-overlapping arrangement, and the cell must be large enough that periodic images do not corrupt mobile-ion site distances. Write structures/<material>.cif and, for each material and each of at least four simulation temperatures, inputs/vasp/<material>/<T>K/{POSCAR,INCAR,KPOINTS}. INCAR must realize the project protocol: PAW-PBE, non-spin-polarized, single Gamma k-point, 2 fs timestep, NVT with a Nose-Hoover thermostat, Born-Oppenheimer MD. Record results/c1_setup_manifest.json with one entry per material: material, formula, space_group, formula_unit_count, n_atoms, n_mobile_ions, mobile_species, charge_balance_residual, mean_neighbor_site_distance_angstrom, temperatures_K, kpoints, potim_fs, ensemble, thermostat.
+tags:
+- phy_md
+- chem_electrolyte
+- li_superionic_conductors
+- diffusivity
+- nernst_einstein
+- statistical_error_analysis
+- eng_vasp
+- eng_lammps
+- struct_build
+data_files: []
+reference_answers:
+- key: artifact_1
+  value: structures/LATP.cif
+  workspace_resolve: recursive
+- key: artifact_2
+  value: structures/LGPS.cif
+  workspace_resolve: recursive
+- key: artifact_3
+  value: structures/LLZO_cubic.cif
+  workspace_resolve: recursive
+- key: artifact_4
+  value: structures/RbAg4I5.cif
+  workspace_resolve: recursive
+- key: artifact_5
+  value: inputs/vasp/LATP/1200K/INCAR
+  workspace_resolve: recursive
+- key: artifact_6
+  value: results/c1_setup_manifest.json
+  workspace_resolve: recursive
+- key: pytest_json_schema_and_finiteness
+  value:
+    script: tests/test_dag_checks.py
+    nodeid: test_json_schema_and_finiteness
+    timeout_sec: 60
+    python_path:
+    - src
+    - .
+- key: invariant_1
+  value: For each cell the sum of formal charges is 0 within 1e-6 e, and the LATP cell has Li:Ti:Al per
+    formula unit of 1.33:1.67:0.33 within 0.02.
+- key: invariant_2
+  value: Minimum interatomic distance under periodic boundary conditions exceeds 1.0 Angstrom in every
+    cell.
+- key: invariant_3
+  value: Every INCAR contains POTIM = 2.0, IBRION = 0, no cell relaxation (ISIF absent or 2), and a Nose-Hoover
+    thermostat setting (SMASS > 0).
+- key: target_1
+  value: mobile-ion site distance LATP. abs(mean_neighbor_site_distance_angstrom - 3.2) <= 0.3 a = 3.2
+    Angstrom for LATP (Results, Lower bound of linear diffusion region; Fig. 4 text).
+- key: target_2
+  value: mobile-ion site distances LGPS, LLZO, RbAg4I5. Means within 0.3 Angstrom of 2.8 (LGPS), 2.4 (LLZO)
+    and 3.4 (RbAg4I5) Angstrom respectively. a = 2.4, 3.2, 2.8, 3.4 Angstrom for LLZO, LATP, LGPS, RbAg4I5
+    (Fig. 4 discussion).
+- key: target_3
+  value: 'cubic LLZO symmetry. Standardized LLZO cell is cubic within 0.02 relative lattice-vector length
+    spread and matches space group Ia-3d (227) to 0.1 Angstrom tolerance. Methods: cubic phase LLZO from
+    ICSD and Materials Project.'
+- key: validation_1
+  value: All four structures/<material>.cif load with a CIF parser and contain the expected species sets.
+- key: validation_2
+  value: Every inputs/vasp/<material>/<T>K directory contains POSCAR, INCAR and KPOINTS; KPOINTS defines
+    a single 1x1x1 Gamma-centred mesh; INCAR keys parse; manifest n_atoms equals the POSCAR atom count.
+scoring_checklist:
+- id: artifact_1
+  criterion: '[Must] Produce `structures/LATP.cif`.'
+  verify: artifact_exists
+  weight: 0.0167
+- id: artifact_2
+  criterion: '[Must] Produce `structures/LGPS.cif`.'
+  verify: artifact_exists
+  weight: 0.0167
+- id: artifact_3
+  criterion: '[Must] Produce `structures/LLZO_cubic.cif`.'
+  verify: artifact_exists
+  weight: 0.0167
+- id: artifact_4
+  criterion: '[Must] Produce `structures/RbAg4I5.cif`.'
+  verify: artifact_exists
+  weight: 0.0167
+- id: artifact_5
+  criterion: '[Must] Produce `inputs/vasp/LATP/1200K/INCAR`.'
+  verify: artifact_exists
+  weight: 0.0167
+- id: artifact_6
+  criterion: '[Must] Produce `results/c1_setup_manifest.json`.'
+  verify: artifact_exists
+  weight: 0.0167
+- id: pytest_json_schema_and_finiteness
+  criterion: '[Must] Declared JSON objects contain their required keys and finite values.'
+  verify: pytest_check
+  weight: 0.0166
+- id: invariant_1
+  criterion: '[Must] For each cell the sum of formal charges is 0 within 1e-6 e, and the LATP cell has
+    Li:Ti:Al per formula unit of 1.33:1.67:0.33 within 0.02. Evaluate the submitted code and results.
+    A separate test for this criterion is optional.'
+  verify: llm_binary_judge
+  weight: 0.1167
+- id: invariant_2
+  criterion: '[Must] Minimum interatomic distance under periodic boundary conditions exceeds 1.0 Angstrom
+    in every cell. Evaluate the submitted code and results. A separate test for this criterion is optional.'
+  verify: llm_binary_judge
+  weight: 0.1167
+- id: invariant_3
+  criterion: '[Must] Every INCAR contains POTIM = 2.0, IBRION = 0, no cell relaxation (ISIF absent or
+    2), and a Nose-Hoover thermostat setting (SMASS > 0). Evaluate the submitted code and results. A separate
+    test for this criterion is optional.'
+  verify: llm_binary_judge
+  weight: 0.1166
+- id: target_1
+  criterion: '[Must] mobile-ion site distance LATP. abs(mean_neighbor_site_distance_angstrom - 3.2) <=
+    0.3 a = 3.2 Angstrom for LATP (Results, Lower bound of linear diffusion region; Fig. 4 text). Evaluate
+    the submitted code and results. A separate test for this criterion is optional.'
+  verify: llm_binary_judge
+  weight: 0.1667
+- id: target_2
+  criterion: '[Must] mobile-ion site distances LGPS, LLZO, RbAg4I5. Means within 0.3 Angstrom of 2.8 (LGPS),
+    2.4 (LLZO) and 3.4 (RbAg4I5) Angstrom respectively. a = 2.4, 3.2, 2.8, 3.4 Angstrom for LLZO, LATP,
+    LGPS, RbAg4I5 (Fig. 4 discussion). Evaluate the submitted code and results. A separate test for this
+    criterion is optional.'
+  verify: llm_binary_judge
+  weight: 0.1667
+- id: target_3
+  criterion: '[Must] cubic LLZO symmetry. Standardized LLZO cell is cubic within 0.02 relative lattice-vector
+    length spread and matches space group Ia-3d (227) to 0.1 Angstrom tolerance. Methods: cubic phase
+    LLZO from ICSD and Materials Project. Evaluate the submitted code and results. A separate test for
+    this criterion is optional.'
+  verify: llm_binary_judge
+  weight: 0.1666
+- id: validation_1
+  criterion: '[Suggested] All four structures/<material>.cif load with a CIF parser and contain the expected
+    species sets. Evaluate the submitted code and results. A separate test for this criterion is optional.'
+  verify: llm_binary_judge
+  weight: 0.0166
+- id: validation_2
+  criterion: '[Suggested] Every inputs/vasp/<material>/<T>K directory contains POSCAR, INCAR and KPOINTS;
+    KPOINTS defines a single 1x1x1 Gamma-centred mesh; INCAR keys parse; manifest n_atoms equals the POSCAR
+    atom count. Evaluate the submitted code and results. A separate test for this criterion is optional.'
+  verify: llm_binary_judge
+  weight: 0.0166

@@ -263,6 +263,7 @@ def _do_grade(
     try:
         report = grade_question(
             question=question,
+            question_dir=question.question_dir.resolve(),
             answer=answer,
             evidence=evidence,
             llm_cfg=_llm_cfg,

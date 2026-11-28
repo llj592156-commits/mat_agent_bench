@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import logging
 import re
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -20,6 +20,7 @@ from .checks import (
     build_llm_context,
     check_answer_json_numeric_from_evidence,
     check_atomworld_active_task_from_evidence,
+    check_pytest_from_evidence,
     check_batch_consistent_calls,
     check_batch_single_variable_sweep,
     check_batch_tool_args_constant,
@@ -71,6 +72,10 @@ if TYPE_CHECKING:
 _eval_logger = logging.getLogger(__name__)
 
 
+class _JudgeError(RuntimeError):
+    """The evaluator could not obtain a verdict."""
+
+
 class BinaryEvaluator:
     """Binary checklist evaluator for MATTER v5."""
 
@@ -110,9 +115,13 @@ class BinaryEvaluator:
         model_name: str | None = None,
         token_usage: TokenUsageRecord | None = None,
         duration_ms: int = 0,
+        question_dir: Path | None = None,
     ) -> EvalRunRecord:
         question_item = question.item if hasattr(question, 'item') else question
-        question_dir = question.question_dir if hasattr(question, 'question_dir') else None
+        if question_dir is None:
+            question_dir = getattr(question, 'question_dir', None)
+        if question_dir is not None:
+            question_dir = question_dir.resolve()
         if tool_calls is None:
             tool_calls = []
         if token_usage is None:
@@ -160,6 +169,30 @@ class BinaryEvaluator:
         total_count = 0
         failed_weight = 0.0
 
+        def evaluate_criterion(item: ScoringCheckItem) -> CriterionResult:
+            judge_error = False
+            try:
+                passed, reason = self._check_item(
+                    item=item,
+                    reference_map=ref_map,
+                    answer=answer,
+                    question=question_item,
+                    question_dir=question_dir,
+                    tool_calls=tool_calls,
+                    evidence=evidence,
+                )
+            except _JudgeError as exc:
+                passed, reason = False, str(exc)
+                judge_error = True
+            return CriterionResult(
+                criterion_id=item.id,
+                capability=item.capability,
+                passed=passed,
+                reason=reason,
+                verify_method=item.verify,
+                judge_error=judge_error,
+            )
+
         use_parallel = self._parallel_checklist_workers > 1 and len(checklist) > 1
 
         if not use_parallel:
@@ -167,18 +200,7 @@ class BinaryEvaluator:
                 "checklist sequential  q=%s  items=%d",
                 question.id, len(checklist),
             )
-            item_outcomes: list[tuple[ScoringCheckItem, bool, str]] = []
-            for item in checklist:
-                passed_item, reason = self._check_item(
-                    item=item,
-                    reference_map=ref_map,
-                    answer=answer,
-                    question=question_item,
-                    question_dir=question_dir,
-                    tool_calls=tool_calls,
-                    evidence=evidence,
-                )
-                item_outcomes.append((item, passed_item, reason))
+            item_outcomes = [evaluate_criterion(item) for item in checklist]
         else:
             workers = min(self._parallel_checklist_workers, len(checklist))
             _eval_logger.info(
@@ -186,43 +208,14 @@ class BinaryEvaluator:
                 question.id, len(checklist), workers,
             )
 
-            def _run_checklist_item(
-                item: ScoringCheckItem,
-            ) -> tuple[str, bool, str]:
-                passed_item, reason = self._check_item(
-                    item=item,
-                    reference_map=ref_map,
-                    answer=answer,
-                    question=question_item,
-                    question_dir=question_dir,
-                    tool_calls=tool_calls,
-                    evidence=evidence,
-                )
-                return item.id, passed_item, reason
-
-            by_id: dict[str, tuple[bool, str]] = {}
             with ThreadPoolExecutor(max_workers=workers) as pool:
-                futures = [pool.submit(_run_checklist_item, it) for it in checklist]
-                for fut in as_completed(futures):
-                    item_id, passed_item, reason = fut.result()
-                    by_id[item_id] = (passed_item, reason)
+                item_outcomes = list(pool.map(evaluate_criterion, checklist))
 
-            item_outcomes = []
-            for item in checklist:
-                passed_item, reason = by_id[item.id]
-                item_outcomes.append((item, passed_item, reason))
-
-        for item, passed_item, reason in item_outcomes:
-            criteria_results[item.id] = CriterionResult(
-                criterion_id=item.id,
-                capability=item.capability,
-                passed=passed_item,
-                reason=reason,
-                verify_method=item.verify,
-            )
+        for item, result in zip(checklist, item_outcomes, strict=True):
+            criteria_results[item.id] = result
             item_weight = item.weight if hasattr(item, 'weight') else 0.5
             total_count += 1
-            if passed_item:
+            if result.passed:
                 total_passed += 1
             else:
                 failed_weight += item_weight
@@ -241,6 +234,7 @@ class BinaryEvaluator:
             run_status=run_status,
             criteria_results=criteria_results,
             passed_count=total_passed,
+            judge_error_count=sum(result.judge_error for result in item_outcomes),
             total_count=total_count,
             overall_weighted_score=overall_weighted,
             model_name=model_name,
@@ -355,6 +349,10 @@ class BinaryEvaluator:
             if ref is None:
                 return False, 'missing reference answer'
             return check_checkcif_alerts(evidence=evidence, ref=ref)
+        if item.verify == 'pytest_check':
+            if ref is None:
+                return False, 'missing reference answer'
+            return check_pytest_from_evidence(evidence=evidence, ref=ref, question_dir=question_dir)
         if item.verify == 'atomworld_active_task':
             if ref is None:
                 return False, 'missing reference answer'
@@ -451,7 +449,7 @@ class BinaryEvaluator:
         system_prompt: str | None = None,
     ) -> tuple[bool, str]:
         if self._llm is None:
-            return False, 'no evaluator LLM configured'
+            raise _JudgeError('no evaluator LLM configured')
         sys_content = system_prompt or BINARY_JUDGE_SYSTEM_PROMPT
         user_msg = (
             f'Criterion:\n{criterion}\n\n'
@@ -459,37 +457,41 @@ class BinaryEvaluator:
             'Return JSON only.'
         )
         max_judge_attempts = 3
-        last_parse_error = ''
-        for _attempt in range(max_judge_attempts):
-            reply_text = self._llm.chat(
-                system=sys_content,
-                user=user_msg,
-            )
+        for attempt in range(1, max_judge_attempts + 1):
             try:
-                data = self._parse_json(reply_text)
-            except ValueError:
-                last_parse_error = (
-                    f'LLM response contained no JSON object'
-                    f' (attempt {_attempt + 1}/{max_judge_attempts})'
-                )
-                _eval_logger.warning(
-                    'judge_binary: JSON parse failed on attempt %d/%d for criterion %.80s',
-                    _attempt + 1,
-                    max_judge_attempts,
-                    criterion,
-                )
-                continue
-            raw_verdict = data.get(
-                'verdict',
-                data.get('criterion_met', data.get('pass', False)),
-            )
-            if isinstance(raw_verdict, str):
-                passed = raw_verdict.strip().lower() in ('pass', 'true', '1', 'yes')
+                reply_text = self._llm.chat(system=sys_content, user=user_msg)
+            except Exception as exc:
+                error = f'LLM request failed ({type(exc).__name__})'
             else:
-                passed = bool(raw_verdict)
-            reason = str(data.get('reason', '')).strip() or 'llm_binary_judge'
-            return passed, reason
-        return False, last_parse_error
+                try:
+                    data = self._parse_json(reply_text)
+                except ValueError:
+                    error = 'LLM response contained no JSON object'
+                else:
+                    verdict = self._parse_judge_verdict(data)
+                    if verdict is not None:
+                        return verdict
+                    error = 'LLM response contained no valid verdict'
+            reason = f'{error} (attempt {attempt}/{max_judge_attempts})'
+            _eval_logger.warning('judge_binary: %s for criterion %.80s', reason, criterion)
+        raise _JudgeError(reason)
+
+    @staticmethod
+    def _parse_judge_verdict(data: dict[str, Any]) -> tuple[bool, str] | None:
+        raw_verdict = data.get(
+            'verdict', data.get('criterion_met', data.get('pass', data.get('passed')))
+        )
+        if isinstance(raw_verdict, str):
+            verdict = raw_verdict.strip().lower()
+            if verdict not in {'pass', 'true', '1', 'yes', 'fail', 'false', '0', 'no'}:
+                return None
+            passed = verdict in {'pass', 'true', '1', 'yes'}
+        elif isinstance(raw_verdict, (bool, int)) and raw_verdict in (0, 1):
+            passed = bool(raw_verdict)
+        else:
+            return None
+        reason = str(data.get('reason', '')).strip() or 'llm_binary_judge'
+        return passed, reason
 
     # ------------------------------------------------------------------
     # Deterministic check methods
