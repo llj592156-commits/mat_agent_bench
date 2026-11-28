@@ -167,6 +167,8 @@ function renderSessions(sessions) {
         <td style="font-size:.8rem">${models}</td>
         <td style="font-size:.82rem;color:var(--text-dim)">${date}</td>
         <td style="text-align:center">
+          <button type="button" class="btn btn-sm" data-results-session="${encodeURIComponent(s.session_id)}"
+            ${s.eval_count ? '' : 'disabled'}>View results</button>
           <button class="btn btn-sm" style="padding:.15rem .45rem;font-size:.7rem"
             onclick="downloadSessionCSV('${sidEsc}', '${agentEsc}')">&#8659; CSV</button>
         </td>
@@ -182,6 +184,77 @@ function copySid(sid, btn) {
     setTimeout(() => { btn.textContent = orig; }, 2000);
   });
 }
+
+const resultsDialog = document.getElementById('session-results');
+const resultsTable = document.getElementById('session-results-table');
+const resultsBody = document.getElementById('session-results-body');
+const resultsStatus = document.getElementById('session-results-status');
+let resultsRequest = 0;
+
+document.getElementById('session-body').addEventListener('click', event => {
+  const button = event.target.closest('button[data-results-session]');
+  if (!button) return;
+  const session = button.dataset.resultsSession;
+  resultsDialog.dataset.session = session;
+  resultsDialog.showModal();
+  loadSessionResults(session);
+});
+
+async function loadSessionResults(session) {
+  const request = ++resultsRequest;
+  resultsStatus.textContent = 'Loading results…';
+  resultsTable.hidden = true;
+  try {
+    const response = await fetch(`/api/sessions/${session}/results`);
+    if (response.status === 401) { window.location.replace('/static/login.html'); return; }
+    if (!response.ok) throw new Error('Unable to load evaluation results.');
+    const results = await response.json();
+    if (request !== resultsRequest || !resultsDialog.open) return;
+    resultsBody.innerHTML = results.map(result => `
+      <tr>
+        <td>${esc(result.question_id)}</td>
+        <td>${esc(result.mode)}</td>
+        <td>${esc(result.model_name)}</td>
+        <td>${(result.score * 100).toFixed(1)}%</td>
+        <td>${esc(new Date(result.created_at).toLocaleString())}</td>
+        <td><button type="button" class="btn btn-sm btn-danger"
+          data-result-id="${encodeURIComponent(result.id)}">Delete</button></td>
+      </tr>`).join('');
+    resultsTable.hidden = results.length === 0;
+    resultsStatus.textContent = results.length ? '' : 'No evaluation results remain in this session.';
+  } catch (err) {
+    if (request === resultsRequest) resultsStatus.textContent = err.message;
+  }
+}
+
+resultsBody.addEventListener('click', async event => {
+  const button = event.target.closest('button[data-result-id]');
+  if (!button) return;
+  const question = button.closest('tr').cells[0].textContent;
+  if (!window.confirm(`Permanently delete this evaluation result for "${question}"? This changes the session and leaderboard scores.`)) return;
+  const session = resultsDialog.dataset.session;
+  button.disabled = true;
+  try {
+    const response = await fetch(`/api/sessions/${session}/results/${button.dataset.resultId}`, { method: 'DELETE' });
+    if (response.status === 401) { window.location.replace('/static/login.html'); return; }
+    if (response.status === 404) {
+      toast('This result has changed or was already deleted.', 'info');
+    } else if (!response.ok) {
+      throw new Error('Unable to delete the evaluation result.');
+    } else {
+      toast('Evaluation result deleted.', 'success');
+    }
+    if (resultsDialog.open && resultsDialog.dataset.session === session) loadSessionResults(session);
+    await loadSessions();
+  } catch (err) {
+    if (resultsDialog.open && resultsDialog.dataset.session === session) {
+      resultsStatus.textContent = err.message;
+    } else {
+      toast(err.message, 'error');
+    }
+    button.disabled = false;
+  }
+});
 
 async function downloadSessionCSV(sessionId, agentName) {
   try {

@@ -73,6 +73,12 @@ class SessionStore:
         record_json TEXT NOT NULL
     );
 
+    CREATE INDEX IF NOT EXISTS results_owner ON results (token, session_id);
+
+    CREATE TABLE IF NOT EXISTS deleted_result_keys (
+        key TEXT PRIMARY KEY
+    );
+
     CREATE TABLE IF NOT EXISTS task_starts (
         session_id  TEXT NOT NULL,
         question_id TEXT NOT NULL,
@@ -175,6 +181,14 @@ class SessionStore:
             ).fetchall()
         return {r[0]: (r[1], r[2], json.loads(r[3])) for r in rows}
 
+    def submission_result_keys(self) -> list[str]:
+        """Include deletions so removing a result does not reset the submission limit."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT key FROM results UNION SELECT key FROM deleted_result_keys"
+            ).fetchall()
+        return [row[0] for row in rows]
+
     def save_result(
         self,
         key: str,
@@ -189,6 +203,34 @@ class SessionStore:
                 (key, token, session_id, record_json),
             )
             self._conn.commit()
+
+    def result_rows(
+        self, token: str, session_id: str | None = None, *, key: str | None = None,
+    ) -> list[tuple[str, str]]:
+        """Return result keys and serialized records for the requested owner and scope."""
+        query = "SELECT key, record_json FROM results WHERE token = ?"
+        params = [token]
+        if session_id is not None:
+            query += " AND session_id = ?"
+            params.append(session_id)
+        if key is not None:
+            query += " AND key = ?"
+            params.append(key)
+        with self._lock:
+            return self._conn.execute(query + " ORDER BY rowid", params).fetchall()
+
+    def delete_result(self, key: str, token: str, session_id: str, record_json: str) -> bool:
+        """Delete the exact record, leaving a newer submission for the same key intact."""
+        with self._lock, self._conn:
+            cursor = self._conn.execute(
+                "DELETE FROM results WHERE key = ? AND token = ? AND session_id = ? AND record_json = ?",
+                (key, token, session_id, record_json),
+            )
+            if cursor.rowcount != 1:
+                return False
+            if not key.startswith("run:"):
+                self._conn.execute("INSERT OR IGNORE INTO deleted_result_keys (key) VALUES (?)", (key,))
+            return True
 
     def load_task_starts(self) -> dict[tuple[str, str], datetime]:
         """Return all task start times as {(session_id, question_id): started_at}."""

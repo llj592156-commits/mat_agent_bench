@@ -127,12 +127,9 @@ _sessions_lock = threading.Lock()
 _runs: dict[str, tuple[str, RunRecord]] = {}
 _runs_lock = threading.Lock()
 
-# key = f"{token}:{session_id}:{question_id}" → (token, session_id, record)
-_results: dict[str, tuple[str, str, EvalRunRecord]] = {}
-_results_lock = threading.Lock()
-
-# keys currently being graded (submitted but not yet complete)
+# Result keys currently being graded.
 _grading_pending: set[str] = set()
+_grading_pending_lock = threading.Lock()
 
 # key = f"{token}:{session_id}:{question_id}" → number of times submitted
 _submission_counts: dict[str, int] = {}
@@ -172,14 +169,13 @@ def init_server(
     allow_token_registration: bool = False,
 ) -> None:
     """Initialise server state. Must be called before uvicorn.run()."""
-    global _registry, _llm_cfg, _output_dir, _results, _grading_executor
+    global _registry, _llm_cfg, _output_dir, _grading_executor
     global _token_store, _session_store, _task_starts, _run_task_starts
     global _parallel_checklist_workers, _runs, _allow_token_registration
     global _grading_pending, _submission_counts, _max_submissions_per_question
     _registry = registry
     _llm_cfg = llm_cfg
     _output_dir = output_dir
-    _results = {}
     _task_starts = {}
     _run_task_starts = {}
     _runs = {}
@@ -207,11 +203,8 @@ def init_server(
         for sid, data in raw_sessions.items():
             _sessions[sid] = SessionRecord(**data)
 
-    with _results_lock:
-        for key, (tok, sid, rec_dict) in _session_store.load_results().items():
-            _results[key] = (tok, sid, EvalRunRecord(**rec_dict))
-            # Each persisted result counts as 1 prior submission
-            _submission_counts[key] = _submission_counts.get(key, 0) + 1
+    for key in _session_store.submission_result_keys():
+        _submission_counts[key] = 1
 
     with _task_starts_lock:
         _task_starts.update(_session_store.load_task_starts())
@@ -897,10 +890,9 @@ try:
                 _logger.error("grading callback error  %s  %s", question_id, exc)
                 return
             record_json = json.dumps(record.model_dump(mode="json"), ensure_ascii=False, default=str)
-            with _results_lock:
-                _results[composite_key] = (token, session_id, record)
+            with _grading_pending_lock:
+                _session_store.save_result(composite_key, token, session_id, record_json)
                 _grading_pending.discard(composite_key)
-            _session_store.save_result(composite_key, token, session_id, record_json)
             if attempt is not None:
                 final_status = "failed" if record.run_status == "grading_error" else "completed"
                 _session_store.update_attempt_status(attempt["attempt_id"], final_status)
@@ -908,7 +900,7 @@ try:
                     job_id, final_status, "grading failed" if final_status == "failed" else ""
                 )
 
-        with _results_lock:
+        with _grading_pending_lock:
             _grading_pending.add(composite_key)
         if job_id is not None:
             _session_store.update_grading_job(job_id, "running")
@@ -991,27 +983,26 @@ try:
             run = _owned_run(run_id, token)
             if question_id not in run.question_ids:
                 raise HTTPException(404, detail=f"Question '{question_id}' is not activated in run '{run_id}'")
-        with _results_lock:
-            if run_id is not None:
-                key = f"run:{run_id}:{question_id}"
-                entry = _results.get(key)
-                matches = [entry[2]] if entry is not None else []
-                pending = not matches and key in _grading_pending
-            elif session_id is not None:
-                key = f"{token}:{session_id}:{question_id}"
-                entry = _results.get(key)
-                matches = [entry[2]] if entry is not None else []
-                pending = not matches and key in _grading_pending
+        key = None
+        if run_id is not None:
+            key = f"run:{run_id}:{question_id}"
+        elif session_id is not None:
+            key = f"{token}:{session_id}:{question_id}"
+        with _grading_pending_lock:
+            rows = _session_store.result_rows(token, None if run_id is not None else session_id, key=key)
+            if key is not None:
+                pending = key in _grading_pending
             else:
-                matches = [
-                    rec
-                    for tok, sid, rec in _results.values()
-                    if tok == token and rec.question_id == question_id
-                ]
-                pending = not matches and any(
+                pending = any(
                     k.endswith(f":{question_id}") and k.startswith(f"{token}:")
                     for k in _grading_pending
                 )
+        matches = [
+            record
+            for _, record_json in rows
+            if (record := EvalRunRecord.model_validate_json(record_json)).question_id == question_id
+        ]
+        pending = pending and not matches
         if pending:
             from fastapi.responses import JSONResponse
             return JSONResponse(status_code=202, content={"status": "grading", "question_id": question_id})
@@ -1046,15 +1037,10 @@ try:
         token: str = Depends(_require_token),
     ) -> dict:
         """Get aggregate summary of submitted results for the authenticated token."""
-        with _results_lock:
-            if session_id is not None:
-                records = [
-                    rec
-                    for tok, sid, rec in _results.values()
-                    if tok == token and sid == session_id
-                ]
-            else:
-                records = [rec for tok, sid, rec in _results.values() if tok == token]
+        records = [
+            EvalRunRecord.model_validate_json(record_json)
+            for _, record_json in _session_store.result_rows(token, session_id)
+        ]
         if not records:
             return {"total": 0, "results": []}
         registry = _require_registry()

@@ -23,6 +23,7 @@ from pydantic import BaseModel, ValidationError
 from ..registry.registry import Registry
 from ..reporting.aggregator import build_summary
 from ..schemas import EvalRunRecord, QuestionItem
+from ..server.store import SessionStore
 
 _logger = logging.getLogger(__name__)
 _STATIC_DIR = Path(__file__).parent / "static"
@@ -146,6 +147,7 @@ def create_app(
     store = Path(store_dir or Path.home() / ".matbench")
     sessions_db = store / "sessions.db"
     ui_db = _UiDb(store / "ui.db")
+    result_store = SessionStore(sessions_db)
 
     _combined = registry is not None
     if _combined:
@@ -549,6 +551,45 @@ def create_app(
             })
         questions.sort(key=lambda q: q["pass_rate"])  # failed first
         return {"agent": agent_name, "questions": questions}
+
+    def _owned_session_results(session_id: str, username: str):
+        for item in ui_db.get_user_tokens(username):
+            token = item["token"]
+            for key, record_json in result_store.result_rows(token, session_id):
+                try:
+                    record = EvalRunRecord.model_validate_json(record_json)
+                except ValidationError:
+                    _logger.debug("skip invalid result in session %s", session_id)
+                    continue
+                if not _hosted_question_ids or record.question_id in _hosted_question_ids:
+                    # Legacy keys contain the agent token. The public ID also identifies
+                    # the specific version, so stale buttons cannot delete replacements.
+                    result_id = hashlib.sha256(f"{key}\0{record_json}".encode()).hexdigest()
+                    yield result_id, token, key, record_json, record
+
+    @app.get("/api/sessions/{session_id}/results")
+    async def list_session_results(session_id: str, username: str = Depends(_require_user)):
+        results = [
+            {
+                "id": result_id,
+                "question_id": record.question_id,
+                "mode": record.mode,
+                "model_name": record.model_name,
+                "score": record.overall_weighted_score,
+                "created_at": record.created_at.isoformat(),
+            }
+            for result_id, _, _, _, record in _owned_session_results(session_id, username)
+        ]
+        return sorted(results, key=lambda row: row["created_at"], reverse=True)
+
+    @app.delete("/api/sessions/{session_id}/results/{result_id}", status_code=204)
+    async def delete_session_result(
+        session_id: str, result_id: str, username: str = Depends(_require_user),
+    ):
+        for public_id, token, key, record_json, _ in _owned_session_results(session_id, username):
+            if public_id == result_id and result_store.delete_result(key, token, session_id, record_json):
+                return Response(status_code=204)
+        raise HTTPException(404, "Evaluation result not found")
 
     @app.get("/api/sessions/{session_id}/questions")
     async def get_session_questions(session_id: str, username: str = Depends(_require_user)):

@@ -97,6 +97,22 @@
     </div>
   </div>
 
+  <dialog id="session-results" class="results-dialog" aria-labelledby="session-results-title">
+    <div class="results-dialog-header">
+      <h2 id="session-results-title">Evaluation results</h2>
+      <form method="dialog"><button class="btn btn-sm">Close</button></form>
+    </div>
+    <p id="session-results-status" role="status"></p>
+    <div class="table-wrap">
+      <table id="session-results-table" hidden>
+        <thead>
+          <tr><th>Question</th><th>Mode</th><th>Model</th><th>Score</th><th>Evaluated at</th><th>Action</th></tr>
+        </thead>
+        <tbody id="session-results-body"></tbody>
+      </table>
+    </div>
+  </dialog>
+
   <div class="toast-container" id="toasts"></div>
   <script src="/static/js/auth.js"></script>
   <script src="/static/js/tokens.js"></script>
