@@ -168,7 +168,7 @@ function renderSessions(sessions) {
         <td style="font-size:.82rem;color:var(--text-dim)">${date}</td>
         <td style="text-align:center">
           <button type="button" class="btn btn-sm" data-results-session="${encodeURIComponent(s.session_id)}"
-            ${s.eval_count ? '' : 'disabled'}>View results</button>
+            ${s.eval_count ? '' : 'disabled'}>Manage results</button>
           <button class="btn btn-sm" style="padding:.15rem .45rem;font-size:.7rem"
             onclick="downloadSessionCSV('${sidEsc}', '${agentEsc}')">&#8659; CSV</button>
         </td>
