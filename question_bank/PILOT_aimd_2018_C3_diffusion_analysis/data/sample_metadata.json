@@ -1,0 +1,9 @@
+{
+  "time_step_ps": 0.1,
+  "hop_distance_angstrom": 2.5,
+  "temperature_K": 1000.0,
+  "mobile_species": "Li",
+  "charge_e": 1,
+  "upper_frac": 0.7,
+  "n_segments": 4
+}

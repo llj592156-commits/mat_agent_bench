@@ -1,0 +1,136 @@
+id: PILOT_aimd_2018_C3_diffusion_analysis
+task_type: simulation
+capabilities:
+  - scientific_reasoning
+  - data_handling
+  - tool_utilization
+domain: battery
+difficulty: medium
+intent: "Implement a verified AIMD diffusion analysis engine with PBC unwrapping, Einstein fitting, Nernst-Einstein conductivity, Neff, and segment RSD on a fixed XDATCAR trajectory."
+tags:
+  - golden_pilot
+  - aimd
+  - diffusion
+  - deterministic_pytest
+  - mode1
+data_files:
+  - key: sample_xdatcar
+    path: data/sample_pbc_xdatcar.vasp
+    description: "Fixed 201-frame VASP 5 XDATCAR trajectory (cubic 10 A cell, 8 Li ions) with intentional periodic boundary crossings."
+  - key: sample_metadata
+    path: data/sample_metadata.json
+    description: "Simulation metadata (time_step_ps, hop_distance_angstrom, temperature_K, mobile_species, charge_e, upper_frac, n_segments)."
+constraints:
+  - "Use ONLY the Python standard library (e.g., math, json, pathlib). Do NOT import numpy, scipy, pymatgen, torch, or any third-party package."
+  - "Must properly unwrap fractional coordinates across periodic boundaries (minimum-image convention) before computing displacements."
+  - "Do not hardcode answers; all functions are directly imported and tested on unseen analytical trajectories."
+expected_artifacts:
+  - src/diffusion_analysis.py
+  - results/sample_metrics.json
+human_prompt_seed: |
+  Implement a reusable AIMD diffusion analysis engine in `src/diffusion_analysis.py` following the statistical diffusion variance protocol (He et al., npj Comput. Mater. 2018), and run it on the provided input files `data/sample_pbc_xdatcar.vasp` and `data/sample_metadata.json` to produce `results/sample_metrics.json`.
+
+  ## Required Functions in `src/diffusion_analysis.py`
+  Implement all functions using ONLY the Python standard library (do NOT `import numpy` or other third-party packages). All functions must accept plain Python lists and return plain Python numbers/lists/dicts:
+
+  1. `read_xdatcar(path)` -> `(lattice, elements, frac_positions)`
+     - `lattice`: 3x3 list of floats (cell vectors in Angstrom, scaled by the universal scale factor).
+     - `elements`: list of `(symbol, count)` tuples (e.g. `[("Li", 8)]`).
+     - `frac_positions`: shape `(n_frames, n_atoms, 3)` fractional coordinates.
+  2. `unwrap_trajectory(frac_positions, lattice)` -> `unwrapped_cart`
+     - Unwrap frame-to-frame fractional jumps using minimum-image convention (`df -= round(df)`) so ions crossing periodic boundaries move continuously, then convert to Cartesian coordinates in Angstrom (`r = f @ lattice`).
+  3. `compute_tmsd(unwrapped_positions, max_lag=None)` -> `(lag_indices, tmsd_angstrom2)`
+     - Compute Total Mean Squared Displacement (Eq. 2) summed over all mobile ions and averaged over all valid time origins `t0` for each lag `0..max_lag` (default `n_frames - 1`).
+  4. `compute_msd(tmsd, n_mobile)` -> `msd_angstrom2`
+     - Return per-ion MSD: `[v / n_mobile for v in tmsd]`.
+  5. `fit_einstein_diffusivity(dt_ps, msd_angstrom2, hop_distance_angstrom, upper_frac=0.7)` -> `dict`
+     - Select the diffusive linear fitting window from `t_low_ps` (the earliest lag where `MSD >= 0.5 * hop_distance_angstrom^2`) up to `t_high_ps = upper_frac * dt_ps[-1]`.
+     - Perform ordinary least-squares linear regression `MSD(dt) = slope * dt + intercept`.
+     - Compute `D_angstrom2_ps = slope / 6.0` and `D_cm2_s = D_angstrom2_ps * 1e-4`.
+     - Return a dict containing at least `D_cm2_s`, `D_angstrom2_ps`, `t_low_ps`, `t_high_ps`, `slope`, `intercept`.
+  6. `compute_nernst_einstein_sigma(D_cm2_s, n_mobile, volume_angstrom3, temperature_K, charge_e=1)` -> `float`
+     - Compute ionic conductivity in **S/cm**: `sigma = (n_mobile * (charge_e * q)^2 / (V_cm3 * kB * temperature_K)) * D_cm2_s`, with `q = 1.602176634e-19 C`, `kB = 1.380649e-23 J/K`, and `V_cm3 = volume_angstrom3 * 1e-24`.
+  7. `compute_neff(max_tmsd_angstrom2, hop_distance_angstrom)` -> `float`
+     - Return effective total ion hops: `max_tmsd_angstrom2 / (hop_distance_angstrom ** 2)`.
+  8. `compute_rsd_segments(unwrapped_positions, time_step_ps, n_segments, hop_distance_angstrom, full_D_cm2_s)` -> `(rsd, segment_Ds)`
+     - Split the trajectory into `n_segments` equal non-overlapping contiguous chunks, compute each segment's diffusivity `D_i` (in cm^2/s) using the Einstein fit (falling back to `dt[1]..t_high` if a short segment does not reach `0.5 * a^2` before `t_high`), and return `(std(segment_Ds) / full_D_cm2_s, segment_Ds)`.
+
+  ## Required Output File: `results/sample_metrics.json`
+  Run your engine on `data/sample_pbc_xdatcar.vasp` with parameters from `data/sample_metadata.json` and write a JSON object with exact keys:
+  - `D_cm2_s` (float)
+  - `D_angstrom2_ps` (float)
+  - `sigma_S_cm` (float)
+  - `neff` (float)
+  - `t_low_ps` (float)
+  - `t_high_ps` (float)
+  - `rsd_4seg` (float)
+  - `n_mobile` (int)
+  - `volume_angstrom3` (float)
+
+reference_answers:
+  - key: artifact_1
+    value: src/diffusion_analysis.py
+    workspace_resolve: recursive
+  - key: artifact_2
+    value: results/sample_metrics.json
+    workspace_resolve: recursive
+  - key: pytest_pbc_unwrapping
+    value:
+      script: tests/test_golden_c3.py
+      nodeid: test_pbc_unwrapping
+      timeout_sec: 30
+      python_path: ["src", "."]
+  - key: pytest_tmsd_and_msd_exact
+    value:
+      script: tests/test_golden_c3.py
+      nodeid: test_tmsd_and_msd_exact
+      timeout_sec: 30
+      python_path: ["src", "."]
+  - key: pytest_einstein_bounds_and_units
+    value:
+      script: tests/test_golden_c3.py
+      nodeid: test_einstein_bounds_and_units
+      timeout_sec: 30
+      python_path: ["src", "."]
+  - key: pytest_nernst_einstein_and_neff
+    value:
+      script: tests/test_golden_c3.py
+      nodeid: test_nernst_einstein_and_neff
+      timeout_sec: 30
+      python_path: ["src", "."]
+  - key: pytest_fixed_sample_xdatcar_ground_truth
+    value:
+      script: tests/test_golden_c3.py
+      nodeid: test_fixed_sample_xdatcar_ground_truth
+      timeout_sec: 30
+      python_path: ["src", "."]
+
+scoring_checklist:
+  - id: artifact_1
+    criterion: "[Must] Produce src/diffusion_analysis.py."
+    verify: artifact_exists
+    weight: 0.05
+  - id: artifact_2
+    criterion: "[Must] Produce results/sample_metrics.json."
+    verify: artifact_exists
+    weight: 0.05
+  - id: pytest_pbc_unwrapping
+    criterion: "[Must] unwrap_trajectory correctly unwraps multi-crossing PBC trajectories with < 1e-6 A error."
+    verify: pytest_check
+    weight: 0.20
+  - id: pytest_tmsd_and_msd_exact
+    criterion: "[Must] compute_tmsd and compute_msd match exact analytical displacements and TMSD/N identity."
+    verify: pytest_check
+    weight: 0.15
+  - id: pytest_einstein_bounds_and_units
+    criterion: "[Must] fit_einstein_diffusivity respects [0.5*a^2, upper_frac*t_tot] bounds and 1e-4 A^2/ps->cm^2/s conversion."
+    verify: pytest_check
+    weight: 0.20
+  - id: pytest_nernst_einstein_and_neff
+    criterion: "[Must] compute_nernst_einstein_sigma, compute_neff, and compute_rsd_segments match exact physical formulas and units."
+    verify: pytest_check
+    weight: 0.15
+  - id: pytest_fixed_sample_xdatcar_ground_truth
+    criterion: "[Must] read_xdatcar + full pipeline on data/sample_pbc_xdatcar.vasp matches hidden ground truth in results/sample_metrics.json."
+    verify: pytest_check
+    weight: 0.20

@@ -1,0 +1,125 @@
+id: PILOT_alignn_2021_C2_model_architecture
+task_type: materials_design_and_discovery
+capabilities:
+  - scientific_reasoning
+  - data_handling
+  - tool_utilization
+domain: agnostic
+difficulty: medium
+intent: "Implement the ALIGNN Edge-Gated Graph + Line-Graph neural architecture with paper-faithful 92/80/40 feature dimensions, eval-mode single-vs-batch consistency, angle-perturbation sensitivity, and graph permutation invariance."
+tags:
+  - golden_pilot
+  - alignn
+  - graph_neural_network
+  - deterministic_pytest
+  - mode1
+data_files:
+  - key: sample_alignn_graphs
+    path: data/sample_alignn_graphs.json
+    description: "Fixed deterministic dataset of 3 small crystal graphs with 92-dim CGCNN atom features, 80-dim bond RBF features, and 40-dim triplet angle RBF features."
+constraints:
+  - "Use ONLY the Python standard library (e.g., math, json, random, dataclasses, pathlib). Do NOT import numpy, scipy, torch, dgl, or any third-party package."
+  - "Default ALIGNNConfig must use paper-faithful feature dimensions: atom_in_dim=92, bond_in_dim=80, angle_in_dim=40, hidden_dim=256, n_alignn_layers=4, n_gcn_layers=4, output_dim=1."
+  - "Must explicitly accept (atom_graph, line_graph) dicts and propagate line-graph angle messages into bond representations BEFORE atom-graph updates."
+  - "Eval mode must produce consistent single-graph and batched predictions (max diff < 1e-6) and strict node/bond permutation invariance."
+expected_artifacts:
+  - src/alignn_model.py
+  - results/model_verification.json
+human_prompt_seed: |
+  Implement the Atomistic Line Graph Neural Network (ALIGNN) architecture (Choudhary & DeCost, npj Comput. Mater. 2021) in `src/alignn_model.py`, and run the verification summary on `data/sample_alignn_graphs.json` to produce `results/model_verification.json`.
+
+  ## Input Graph Specification
+  Each crystal sample is passed as two explicit dictionaries `(atom_graph, line_graph)` (or wrapped as `{"atom_graph": ..., "line_graph": ...}` for batched calls):
+  - `atom_graph`:
+    - `atom_features`: shape `(N_atoms, 92)` — 92-dim CGCNN-style atom feature vectors.
+    - `bond_edges`: shape `(N_bonds, 2)` — directed atom index pairs `[src_atom, dst_atom]`.
+    - `bond_features`: shape `(N_bonds, 80)` — 80-dim Gaussian RBF bond distance features.
+  - `line_graph`:
+    - `line_edges`: shape `(N_triplets, 2)` — directed bond index pairs `[src_bond, dst_bond]` sharing an atom.
+    - `angle_features`: shape `(N_triplets, 40)` — 40-dim Gaussian RBF bond-angle cosine features.
+
+  ## Required API in `src/alignn_model.py`
+  1. `ALIGNNConfig` (dataclass or class) with default attributes:
+     - `atom_in_dim = 92`
+     - `bond_in_dim = 80`
+     - `angle_in_dim = 40`
+     - `hidden_dim = 256`
+     - `n_alignn_layers = 4`
+     - `n_gcn_layers = 4`
+     - `output_dim = 1`
+  2. `ALIGNNModel(config: ALIGNNConfig | None = None, seed: int = 42)`:
+     - Input linear embeddings projecting `atom_in_dim -> hidden_dim`, `bond_in_dim -> hidden_dim`, `angle_in_dim -> hidden_dim`.
+     - `n_alignn_layers` ALIGNN blocks: in each block, apply **Edge-Gated Graph Convolution** on the **line graph** `(bond_h, angle_h, line_edges)` first to update bond & angle embeddings, then apply Edge-Gated Graph Convolution on the **atom graph** `(atom_h, bond_h, bond_edges)` to update atom & bond embeddings. Each Edge-Gated Graph Convolution uses SiLU activations, sigmoid edge gates normalized across incoming edges (`sigma(e_ij) / (sum_k sigma(e_ik) + eps)`), per-node LayerNorm (or eval-safe normalization with no cross-sample batch leakage), and residual connections.
+     - `n_gcn_layers` Edge-Gated Graph Convolution layers on `(atom_h, bond_h, bond_edges)`.
+     - Permutation-invariant mean pooling over `atom_h` followed by a linear readout (`hidden_dim -> output_dim`).
+     - Required methods:
+       - `eval()` -> returns `self` in deterministic evaluation mode.
+       - `forward(atom_graph, line_graph)` -> `float` (scalar prediction when `output_dim == 1`).
+       - `predict_batch(graphs)` -> `list[float]` where each item in `graphs` is `{"atom_graph": ..., "line_graph": ...}`.
+
+  ## Required Output File: `results/model_verification.json`
+  Instantiate `ALIGNNModel` using `verification_config` from `data/sample_alignn_graphs.json` (`hidden_dim=16, n_alignn_layers=2, n_gcn_layers=2, seed=42`), call `model.eval()`, and write a JSON object with exact keys:
+  - `config`: dict with `atom_in_dim`, `bond_in_dim`, `angle_in_dim`, `hidden_dim`, `n_alignn_layers`, `n_gcn_layers`, `output_dim`, `seed`
+  - `single_predictions`: list of 3 floats for the 3 graphs in `data/sample_alignn_graphs.json`
+  - `batch_predictions`: list of 3 floats from `predict_batch(graphs)`
+  - `max_single_vs_batch_diff`: float (`max(|s - b|)`)
+  - `angle_perturbation_delta`: float (`|y_perturbed - y_base|` when adding `+0.75` to `angle_features` of even-indexed triplets and `-0.75` to odd-indexed triplets of graph 0)
+  - `max_permutation_diff`: float (max `|y_perm - y_base|` under an atom-index permutation of graph 0)
+
+reference_answers:
+  - key: artifact_1
+    value: src/alignn_model.py
+    workspace_resolve: recursive
+  - key: artifact_2
+    value: results/model_verification.json
+    workspace_resolve: recursive
+  - key: pytest_architecture_and_dimensions
+    value:
+      script: tests/test_golden_c2.py
+      nodeid: test_architecture_and_dimensions
+      timeout_sec: 30
+      python_path: ["src", "."]
+  - key: pytest_single_vs_batch_consistency
+    value:
+      script: tests/test_golden_c2.py
+      nodeid: test_single_vs_batch_consistency
+      timeout_sec: 30
+      python_path: ["src", "."]
+  - key: pytest_angle_perturbation_sensitivity
+    value:
+      script: tests/test_golden_c2.py
+      nodeid: test_angle_perturbation_sensitivity
+      timeout_sec: 30
+      python_path: ["src", "."]
+  - key: pytest_permutation_invariance_and_report
+    value:
+      script: tests/test_golden_c2.py
+      nodeid: test_permutation_invariance_and_report
+      timeout_sec: 30
+      python_path: ["src", "."]
+
+scoring_checklist:
+  - id: artifact_1
+    criterion: "[Must] Produce src/alignn_model.py."
+    verify: artifact_exists
+    weight: 0.05
+  - id: artifact_2
+    criterion: "[Must] Produce results/model_verification.json."
+    verify: artifact_exists
+    weight: 0.05
+  - id: pytest_architecture_and_dimensions
+    criterion: "[Must] ALIGNNConfig defaults to 92/80/40/256/4/4/1 and ALIGNNModel runs deterministic eval forward pass on 92/80/40 graphs."
+    verify: pytest_check
+    weight: 0.20
+  - id: pytest_single_vs_batch_consistency
+    criterion: "[Must] In eval mode, predict_batch matches individual forward calls within 1e-6 on unseen multi-size crystal graphs."
+    verify: pytest_check
+    weight: 0.25
+  - id: pytest_angle_perturbation_sensitivity
+    criterion: "[Must] Perturbing only line-graph angle features yields measurable, smooth non-zero prediction changes (proving active line-graph -> bond -> atom flow)."
+    verify: pytest_check
+    weight: 0.25
+  - id: pytest_permutation_invariance_and_report
+    criterion: "[Must] Predictions are strictly invariant (< 1e-6) under simultaneous atom and bond index permutations, and results/model_verification.json is consistent."
+    verify: pytest_check
+    weight: 0.20
